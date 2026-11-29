@@ -1,0 +1,7 @@
+# Required TSV columns per modality for SimVerse sample sheets.
+modalities:
+  nrseq: [sample_id, unit_id, condition, replicate, library_type, label_time_hr, active_labels, n_reads]
+  eclip: [sample_id, unit_id, condition, replicate, library_type, target, n_reads]
+  mutational_profiling: [sample_id, unit_id, condition, replicate, library_type, target, n_reads]
+  riboseq: [sample_id, unit_id, condition, replicate, library_type, n_reads]
+  rnaseq: [sample_id, unit_id, condition, replicate, n_reads]

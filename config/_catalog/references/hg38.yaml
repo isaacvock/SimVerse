@@ -1,0 +1,46 @@
+# Reference genome, annotation, empirical abundance anchors, and reusable caches.
+# Blank optional paths are honest: SimVerse checks contextual requirements per run
+# and automatically builds missing caches (transcriptome, salmon, accessibility_cache)
+# at the configured path (or under results/<run>/cache/ when left blank).
+reference:
+  name: "{{GENOME}}"
+  fasta: ""
+  gtf: ""
+  chrom_sizes: ""
+  main_chromosomes_only: true
+
+  # Empirical transcript abundance source (choose table OR raw fastqs).
+  # Supported table formats: Salmon quant.sf, RSEM *.isoforms.results, or CSV/TSV
+  # with columns transcript_id and TPM (plus optional .I gene pre-mRNA rows or intron_tpm).
+  abundance_source:
+    mode: table               # table | fastq | uniform_test
+    quant_file: ""
+    fastq_1: ""
+    fastq_2: ""
+    strandedness: reverse     # reverse | forward | unstranded (used when mode: fastq)
+    min_tpm: 1.0              # minimum mature transcript TPM retained for simulation
+
+  # Optional measured stability table (transcript_id, log_kdeg) used ONLY when a
+  # stability regulatory config requests baseline_mode: fitted_ols.
+  measured_kdeg_table: ""
+
+  # Optional contaminant FASTA (e.g., rRNA / tRNA sequences for Ribo-seq or sticky CLIP background).
+  contaminants_fasta: ""
+
+  # Optional VCF/SNP file (REF:ALT:CHR:POS or VCF) or planted heterozygous SNP rate
+  # for mutational profiling anomaly-calling benchmarks.
+  variants:
+    snp_file: ""
+    planted_snp_rate: 0.0     # e.g., 0.0005 (1 SNP per 2 kb across expressed transcripts)
+    het_fraction: 0.65
+
+  # Reusable caches. If a regulatory rule requests structure.mode: rnaplfold and
+  # accessibility_cache does not exist yet, Snakemake builds it automatically via ViennaRNA.
+  caches:
+    transcriptome: ""
+    salmon_index: ""
+    accessibility_cache: ""
+    rnaplfold_window: 120
+    rnaplfold_span: 80
+    rnaplfold_kmer: 6
+    fold_introns: false

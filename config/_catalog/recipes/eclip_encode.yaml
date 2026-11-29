@@ -1,0 +1,95 @@
+# Conventional ENCODE paired-end eCLIP with pooled 5' R1 inline barcodes,
+# 5-nt biological R2 UMI, high RT crosslink truncation, and SMInput/tag controls.
+schema_version: 2
+
+created_from:
+  recipe: encode_eclip
+  version: 1
+
+project:
+  name: example_project
+  run_name: "{{RUN_NAME}}"
+
+modality: eclip
+simulation_tier: raw_fastq
+seed: 42
+
+samples: config/samples/{{RUN_NAME}}.tsv
+regulatory: config/regulatory/{{RUN_NAME}}.yaml
+reference: config/references/{{GENOME}}.yaml
+results_dir: results/{{RUN_NAME}}
+
+modules:
+  abundance:
+    enabled: true
+    simulate_premrna: true
+    replicate_dispersion: 0.03
+
+  clip_physics:
+    enabled: true
+    protocol: encode_eclip
+    uv_bias:
+      U: 1.0
+      G: 0.25
+      C: 0.15
+      A: 0.10
+    rt_truncation_prob: 0.80      # sense R2 5' end lands at crosslink + 1 nt on truncated cDNAs
+    readthrough_deletion_prob: 0.04
+    readthrough_mut_type: none    # none | TC (for 4sU PAR-CLIP) | GA (for 6sG PAR-CLIP)
+    readthrough_mut_prob: 0.0
+    ip_signal_fraction: 0.72      # fraction of IP molecules from bound RBP vs abundance background
+    sminput_signal_leakage: 0.03  # trace RBP crosslink signal present in size-matched input
+    contaminant_fraction: 0.02
+
+  library_prep:
+    enabled: true
+    layout: paired
+    read_length: 50
+    strandedness: reverse         # R2 is sense to RNA; R2 5' end (after UMI) marks RT stop
+    profile_fragmentation: fragmentation
+    pcr_amplification:
+      enabled: true
+      profile: pcr_umi
+    inline_barcodes:
+      enabled: true
+      read: R1
+      end: 5prime
+      pool_raw_fastqs: true       # emits shared pool FASTQs matching SnakeVerse preprocessing.input_stage: raw
+    umi:
+      enabled: true
+      read1:
+        pattern: ""
+        location: 5prime
+        role: biological
+      read2:
+        pattern: NNNNN
+        location: 5prime
+        role: biological
+    r1_5prime_prefix: ""
+    poly_a_tail_prob: 0.0
+    adapters:
+      enabled: true
+      barcode_aware: true
+      read1: AGATCGGAAGAGCACACGTCTGAACTCCAGTCAC
+      read2: AGATCGGAAGAGCGTCGTGTAGGGAAAGAGTGT
+
+  sequencing:
+    enabled: true
+    profile: illumina_novaseq
+
+  diagnostics:
+    enabled: true
+    plots: true
+
+  snakeverse_export:
+    enabled: true
+    assay: eclip
+    recipe_hint: encode_eclip
+
+resources:
+  build_transcriptome: {threads: 2, mem_mb: 4096, runtime_min: 30}
+  build_rnaplfold: {threads: 8, mem_mb: 8192, runtime_min: 120}
+  salmon: {threads: 8, mem_mb: 16384, runtime_min: 180}
+  latent_biology: {threads: 2, mem_mb: 8192, runtime_min: 30}
+  counts_and_tracks: {threads: 2, mem_mb: 8192, runtime_min: 30}
+  simulate_fastq: {threads: 8, mem_mb: 8192, runtime_min: 120}

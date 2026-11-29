@@ -1,0 +1,209 @@
+from __future__ import annotations
+
+from copy import deepcopy
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+
+class ConfigError(RuntimeError):
+    """Raised when the active SimVerse configuration cannot be resolved."""
+
+
+def load_yaml(path: str | Path) -> dict[str, Any]:
+    """Load a YAML mapping and provide a path-specific error on failure."""
+    yaml_path = Path(path)
+    if not yaml_path.exists():
+        raise ConfigError(f"YAML file does not exist: {yaml_path}")
+    with yaml_path.open("r", encoding="utf-8") as handle:
+        data = yaml.safe_load(handle) or {}
+    if not isinstance(data, dict):
+        raise ConfigError(f"YAML file must contain a mapping at top level: {yaml_path}")
+    return data
+
+
+def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    """Recursively merge mappings."""
+    merged = deepcopy(base)
+    for key, value in override.items():
+        if key in merged and isinstance(merged[key], dict) and isinstance(value, dict):
+            merged[key] = deep_merge(merged[key], value)
+        else:
+            merged[key] = deepcopy(value)
+    return merged
+
+
+def _project_root_from_configfile(configfile: str | Path) -> Path:
+    configfile_path = Path(configfile)
+    if not configfile_path.is_absolute():
+        configfile_path = Path.cwd() / configfile_path
+    configfile_path = configfile_path.resolve()
+    if configfile_path.parent.name == "config":
+        return configfile_path.parent.parent
+    return Path.cwd().resolve()
+
+
+def resolve_project_path(path: str | Path, project_root: str | Path) -> Path:
+    candidate = Path(path)
+    if candidate.is_absolute():
+        return candidate
+    return (Path(project_root) / candidate).resolve()
+
+
+def display_project_path(path: Path, project_root: Path) -> str:
+    try:
+        return path.resolve().relative_to(project_root.resolve()).as_posix()
+    except ValueError:
+        return path.resolve().as_posix()
+
+
+def _config_root_from_run_config(run_config_path: Path) -> Path:
+    if run_config_path.parent.name == "runs":
+        return run_config_path.parent.parent
+    return run_config_path.parent
+
+
+def load_reference(
+    run_config: dict[str, Any], project_root: str | Path
+) -> tuple[Path, dict[str, Any]]:
+    """Load the single reference file named by a v2 run config."""
+    reference_value = run_config.get("reference")
+    if not isinstance(reference_value, str) or not reference_value:
+        raise ConfigError("Run config must define reference as a YAML file path")
+    root = Path(project_root)
+    reference_path = resolve_project_path(reference_value, root)
+    document = load_yaml(reference_path)
+    reference = document.get("reference")
+    if not isinstance(reference, dict):
+        raise ConfigError(
+            f"Reference file must contain a top-level 'reference' mapping: {reference_path}"
+        )
+    return reference_path, reference
+
+
+def load_regulatory(
+    run_config: dict[str, Any], project_root: str | Path
+) -> tuple[Path, dict[str, Any]]:
+    """Load the regulatory grammar file named by a v2 run config."""
+    reg_value = run_config.get("regulatory")
+    if not isinstance(reg_value, str) or not reg_value:
+        raise ConfigError("Run config must define regulatory as a YAML file path")
+    root = Path(project_root)
+    reg_path = resolve_project_path(reg_value, root)
+    regulatory = load_yaml(reg_path)
+    if regulatory.get("schema_version") != 2:
+        raise ConfigError(
+            f"Regulatory config must use schema_version: 2: {display_project_path(reg_path, root)}"
+        )
+    return reg_path, regulatory
+
+
+def load_technical_profiles(
+    config_root: str | Path,
+) -> tuple[dict[str, dict[str, Any]], dict[str, Path]]:
+    """Load available editable technical profiles from config/profiles/*.yaml."""
+    profiles_dir = Path(config_root) / "profiles"
+    profiles: dict[str, dict[str, Any]] = {}
+    paths: dict[str, Path] = {}
+    if not profiles_dir.exists():
+        return profiles, paths
+    for profile_path in sorted(profiles_dir.glob("*.yaml")):
+        profile = load_yaml(profile_path)
+        profile_name = str(profile.get("profile") or profile_path.stem)
+        if profile_name in profiles:
+            raise ConfigError(f"Duplicate technical profile for '{profile_name}'")
+        profiles[profile_name] = profile
+        paths[profile_name] = profile_path.resolve()
+    return profiles, paths
+
+
+def resolve_config(configfile: str | Path) -> dict[str, Any]:
+    """Resolve an active pointer into one run, one regulatory grammar, one reference, and profiles."""
+    project_root = _project_root_from_configfile(configfile)
+    config_path = resolve_project_path(configfile, project_root)
+    pointer_config = load_yaml(config_path)
+    return resolve_config_from_mapping(
+        pointer_config,
+        project_root=project_root,
+        configfile_label=display_project_path(config_path, project_root),
+        fallback_config_root=config_path.parent,
+    )
+
+
+def resolve_config_from_mapping(
+    pointer_config: dict[str, Any],
+    project_root: str | Path | None = None,
+    configfile_label: str = "<snakemake config>",
+    fallback_config_root: str | Path | None = None,
+) -> dict[str, Any]:
+    """Resolve Snakemake's merged mapping using its active run pointer."""
+    root = Path(project_root).resolve() if project_root else Path.cwd().resolve()
+    run_config_value = pointer_config.get("run_config")
+    if not run_config_value:
+        raise ConfigError(
+            f"{configfile_label} must define a non-empty run_config "
+            "(initialize one with: python config/bin/simflow.py init-run ...)"
+        )
+
+    run_config_path = resolve_project_path(str(run_config_value), root)
+    run_config = load_yaml(run_config_path)
+    if run_config.get("schema_version") != 2:
+        raise ConfigError(
+            f"Run config must use schema_version: 2: {display_project_path(run_config_path, root)}"
+        )
+
+    config_root = (
+        Path(fallback_config_root).resolve()
+        if fallback_config_root is not None
+        else _config_root_from_run_config(run_config_path)
+    )
+    reference_path, reference = load_reference(run_config, root)
+    regulatory_path, regulatory = load_regulatory(run_config, root)
+    profiles, profile_paths = load_technical_profiles(config_root)
+
+    resolved = deepcopy(run_config)
+    resolved["reference"] = reference
+    resolved["regulatory_config"] = regulatory
+    resolved["profiles"] = profiles
+    resolved["_simflow"] = {
+        "project_root": root.as_posix(),
+        "config_root": display_project_path(config_root, root),
+        "configfile": configfile_label,
+        "run_config": display_project_path(run_config_path, root),
+        "reference_file": display_project_path(reference_path, root),
+        "regulatory_file": display_project_path(regulatory_path, root),
+        "profile_files": {
+            name: display_project_path(path, root)
+            for name, path in sorted(profile_paths.items())
+        },
+    }
+    return resolved
+
+
+def module_config(config: dict[str, Any], name: str) -> dict[str, Any]:
+    """Return one module mapping, or an empty mapping when it is absent."""
+    value = (config.get("modules") or {}).get(name, {})
+    return value if isinstance(value, dict) else {}
+
+
+def module_enabled(config: dict[str, Any], name: str) -> bool:
+    """Return whether a named v2 module is enabled."""
+    return bool(module_config(config, name).get("enabled", False))
+
+
+def get_results_dir(config: dict[str, Any]) -> str:
+    results_dir = config.get("results_dir")
+    if not results_dir:
+        raise ConfigError("Resolved config is missing results_dir")
+    return str(results_dir).rstrip("/")
+
+
+def write_resolved_config(resolved_config: dict[str, Any], results_dir: str | Path) -> Path:
+    """Write the resolved configuration for provenance and debugging."""
+    outdir = Path(results_dir) / "config"
+    outdir.mkdir(parents=True, exist_ok=True)
+    outpath = outdir / "resolved_config.yaml"
+    with outpath.open("w", encoding="utf-8") as handle:
+        yaml.safe_dump(resolved_config, handle, sort_keys=False)
+    return outpath

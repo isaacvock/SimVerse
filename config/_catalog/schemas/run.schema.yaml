@@ -1,0 +1,15 @@
+# Schema summary for SimVerse v2 run configurations (documented contract enforced by validation.py).
+schema_version: 2
+required_top_level:
+  - schema_version
+  - project
+  - modality
+  - simulation_tier
+  - seed
+  - samples
+  - regulatory
+  - reference
+  - results_dir
+  - modules
+allowed_modalities: [nrseq, eclip, mutational_profiling, riboseq, rnaseq]
+allowed_tiers: [latent_biology, counts_and_tracks, raw_fastq]

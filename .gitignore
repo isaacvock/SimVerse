@@ -1,0 +1,26 @@
+# Byte-compiled / caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.numba_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/
+
+# Snakemake & runtime outputs
+.snakemake/
+results/
+logs/
+benchmarks/
+resources/
+
+# Active user-initialized configs (keep catalog and bin tracked)
+config/runs/*.yaml
+config/samples/*.tsv
+config/regulatory/*.yaml
+config/references/*.yaml
+config/profiles/*.yaml
+!config/_catalog/**

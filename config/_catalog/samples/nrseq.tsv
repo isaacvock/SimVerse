@@ -1,0 +1,7 @@
+# Simulated NR-seq sample sheet (single steady-state biological condition).
+# library_type: labeled | unlabeled
+# active_labels: comma-separated label names defined in modules.kinetics.recoding.labels (blank for unlabeled)
+sample_id	unit_id	condition	replicate	library_type	label_time_hr	active_labels	n_reads
+NR_s4U_1	L001	HEK293	1	labeled	2.0	s4U	10000000
+NR_s4U_2	L001	HEK293	2	labeled	2.0	s4U	10000000
+NR_ctl_1	L001	HEK293	1	unlabeled	0.0		5000000

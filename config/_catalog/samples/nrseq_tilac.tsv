@@ -1,0 +1,5 @@
+# Simulated dual-label TILAC / NR-seq sample sheet.
+sample_id	unit_id	condition	replicate	library_type	label_time_hr	active_labels	n_reads
+TILAC_dual_1	L001	HEK293	1	labeled	2.0	s4U,s6G	10000000
+TILAC_dual_2	L001	HEK293	2	labeled	2.0	s4U,s6G	10000000
+TILAC_ctl_1	L001	HEK293	1	unlabeled	0.0		5000000

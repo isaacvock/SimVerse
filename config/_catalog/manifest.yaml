@@ -1,0 +1,100 @@
+catalog_version: 2
+
+modalities:
+  nrseq:
+    description: "Nucleotide-recoding RNA-seq simulation (SLAM-seq, TimeLapse-seq, TUC-seq, TILAC)."
+    snakeverse_assay: generic
+    profiles:
+      - illumina_novaseq
+      - fragmentation
+      - salmon
+    recipes:
+      slam_seq:
+        description: "Single-label (s4U -> TC) steady-state NR-seq with sequence-driven mRNA stability."
+        run_template: recipes/nrseq_slam.yaml
+        sample_template: samples/nrseq.tsv
+        regulatory_template: regulatory/stability_3utr_m6a.yaml
+      tilac_dual_label:
+        description: "Dual-label (s4U -> TC, s6G -> GA) NR-seq with sequence-driven mRNA stability."
+        run_template: recipes/nrseq_tilac.yaml
+        sample_template: samples/nrseq_tilac.tsv
+        regulatory_template: regulatory/stability_3utr_m6a.yaml
+
+  eclip:
+    description: "CLIP-seq / eCLIP / ecCLIP / PAR-CLIP RBP binding and UV crosslink simulation."
+    snakeverse_assay: eclip
+    profiles:
+      - illumina_novaseq
+      - pcr_umi
+      - fragmentation
+      - salmon
+    recipes:
+      encode_eclip:
+        description: "Paired-end ENCODE eCLIP with pooled 5' R1 inline barcodes, 5-nt R2 UMI, and RT truncation."
+        run_template: recipes/eclip_encode.yaml
+        sample_template: samples/eclip_encode.tsv
+        regulatory_template: regulatory/rbp_single_motif.yaml
+      karimzadeh_ecclip_2026:
+        description: "Karimzadeh et al. ecCLIP with 8-nt UMI-only R2, 5' 3-nt R1 prefix, poly(A) tail, and RT read-through."
+        run_template: recipes/ecclip_karimzadeh_2026.yaml
+        sample_template: samples/ecclip_karimzadeh_2026.tsv
+        regulatory_template: regulatory/rbp_single_motif.yaml
+      parclip_4su:
+        description: "4sU PAR-CLIP with UV crosslink enrichment and crosslink-centered T-to-C transitions."
+        run_template: recipes/parclip_4su.yaml
+        sample_template: samples/parclip.tsv
+        regulatory_template: regulatory/rbp_single_motif.yaml
+
+  mutational_profiling:
+    description: "Deaminase-fusion RBP binding mutational profiling (TRIBE/HyperTRIBE, STAMP, MAPIT-seq/PIE-seq)."
+    snakeverse_assay: mutational_profiling
+    profiles:
+      - illumina_novaseq
+      - pcr_umi
+      - fragmentation
+      - salmon
+    recipes:
+      hypertribe:
+        description: "ADAR-based RBP mutational profiling (TRIBE / HyperTRIBE; A-to-I -> AG edits)."
+        run_template: recipes/mutprof_hypertribe.yaml
+        sample_template: samples/mutational_profiling.tsv
+        regulatory_template: regulatory/rbp_single_motif.yaml
+      stamp:
+        description: "APOBEC1-based RBP mutational profiling (STAMP / DART-seq; C-to-U -> CT edits)."
+        run_template: recipes/mutprof_stamp.yaml
+        sample_template: samples/mutational_profiling.tsv
+        regulatory_template: regulatory/rbp_single_motif.yaml
+      dual_deaminase:
+        description: "Dual-deaminase co-binding mutational profiling (MAPIT-seq / PIE-seq; simultaneous AG and CT edits)."
+        run_template: recipes/mutprof_dual_deaminase.yaml
+        sample_template: samples/mutational_profiling.tsv
+        regulatory_template: regulatory/rbp_dual_complex.yaml
+
+  riboseq:
+    description: "Ribosome profiling (Ribo-seq) with 3-nt phased footprints, uORFs, TASEP queuing, and matched RNA-seq."
+    snakeverse_assay: rnaseq
+    profiles:
+      - illumina_novaseq
+      - pcr_umi
+      - fragmentation
+      - salmon
+    recipes:
+      riboseq_matched_rnaseq:
+        description: "28-32 nt ribosome-protected footprints with matched bulk RNA-seq for translation efficiency."
+        run_template: recipes/riboseq_standard.yaml
+        sample_template: samples/riboseq.tsv
+        regulatory_template: regulatory/translation_tasep.yaml
+
+  rnaseq:
+    description: "Empirical-abundance bulk RNA-seq simulation (mature isoforms + optional nascent pre-mRNA)."
+    snakeverse_assay: rnaseq
+    profiles:
+      - illumina_novaseq
+      - fragmentation
+      - salmon
+    recipes:
+      bulk_rnaseq:
+        description: "Stranded or unstranded bulk RNA-seq anchored to empirical transcript and intronic abundances."
+        run_template: recipes/rnaseq_bulk.yaml
+        sample_template: samples/rnaseq.tsv
+        regulatory_template: regulatory/none.yaml

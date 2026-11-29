@@ -1,0 +1,6 @@
+# Simulated 4sU PAR-CLIP sample sheet.
+sample_id	unit_id	condition	replicate	library_type	target	pool_id	input_sample_id	inline_barcodes	n_reads
+PUM2_PAR_1	L001	HEK293	1	ip	PUM2		PUM2_SMI_1		5000000
+PUM2_PAR_2	L001	HEK293	2	ip	PUM2		PUM2_SMI_2		5000000
+PUM2_SMI_1	L001	HEK293	1	sm_input	PUM2				5000000
+PUM2_SMI_2	L001	HEK293	2	sm_input	PUM2				5000000

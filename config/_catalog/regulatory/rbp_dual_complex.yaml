@@ -1,0 +1,73 @@
+# Dual-RBP 1D equilibrium binding & cooperativity/competition grammar (for MAPIT-seq / PIE-seq).
+schema_version: 2
+domain: rbp_binding
+
+structure:
+  mode: none
+  stem_min_bp: 4
+  loop_min_nt: 3
+  loop_max_nt: 8
+
+factors:
+  RBP_A:
+    target_name: PUM2
+    compartment: cytoplasmic
+    footprint_nt: 8
+    concentration: 1.0
+    background_affinity: 0.0004
+    cds_ribosome_eviction: 0.65
+    region_weights:
+      utr5: 0.35
+      cds: 0.35
+      utr3: 1.00
+      intron: 0.05
+    motifs:
+      - name: canonical_PRE
+        pattern: "UGUA[AUC]AUA"
+        ddg: -6.5
+        structure_gate: none
+        structure_gamma: 1.0
+    landmark_rules:
+      junction_window_nt: 80
+      junction_multiplier: 1.0
+    cooperativity:
+      window_nt: 60
+      interaction_ddg: -1.2
+
+  RBP_B:
+    target_name: RBFOX2
+    compartment: both
+    footprint_nt: 6
+    concentration: 1.0
+    background_affinity: 0.0004
+    cds_ribosome_eviction: 0.50
+    region_weights:
+      utr5: 0.40
+      cds: 0.30
+      utr3: 1.00
+      intron: 0.80
+    motifs:
+      - name: canonical_RBFOX
+        pattern: "UGCAUG"
+        ddg: -6.2
+        structure_gate: none
+        structure_gamma: 1.0
+      - name: secondary_RBFOX
+        pattern: "[AU]GCAUG"
+        ddg: -3.6
+        structure_gate: none
+        structure_gamma: 1.0
+    landmark_rules:
+      junction_window_nt: 150
+      junction_multiplier: 1.5
+    cooperativity:
+      window_nt: 50
+      interaction_ddg: -1.0
+
+heterotypic_interactions:
+  - factor_a: RBP_A
+    factor_b: RBP_B
+    window_nt: 80
+    interaction_ddg: -1.5       # negative = cooperative co-recruitment; positive = steric/allosteric antagonism
+
+custom_hook: ""

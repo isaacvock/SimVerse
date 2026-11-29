@@ -1,0 +1,33 @@
+# RNA fragmentation, RNase footprinting, and positional/GC bias physics.
+profile: fragmentation
+params:
+  # Standard RNA-seq / NR-seq / mutational profiling insert length distribution (truncated normal).
+  insert_mean: 220.0
+  insert_sd: 45.0
+  insert_min: 60
+  insert_max: 600
+
+  # Optional positional (5'-to-3' coverage) and fragment GC biases:
+  #   bias_mode: none | rnaf | poly_a_3prime
+  bias_mode: none
+  gc_bias_strength: 0.0       # 0.0 = flat GC; >0 penalizes extreme (<35% or >65%) GC fragments
+
+  # CLIP RNase fragmentation insert lengths (downstream 3' cut distance from crosslink/start).
+  clip_insert_mean: 55.0
+  clip_insert_sd: 18.0
+  clip_insert_min: 20
+  clip_insert_max: 140
+
+  # Ribo-seq RNase I digest offsets around the ribosome P-site (0-based first base of P-site codon):
+  #   5' offset distribution (distance upstream of P-site): canonical peak at 12 nt (28-30mer frame 0),
+  #   plus realistic +/-1 nt digest jitter so frame periodicity is ~75-80% frame 0.
+  riboseq_5p_offsets:
+    11: 0.10
+    12: 0.76
+    13: 0.14
+  #   3' offset distribution (distance from P-site start to 3' end of footprint, inclusive length = 5p + 3p):
+  riboseq_3p_offsets:
+    16: 0.15
+    17: 0.50
+    18: 0.25
+    19: 0.10

@@ -1,0 +1,7 @@
+# Simulated Ribo-seq + matched bulk RNA-seq sample sheet.
+# library_type: rpf | rnaseq
+sample_id	unit_id	condition	replicate	library_type	n_reads
+RIBO_rep1	L001	HEK293	1	rpf	15000000
+RIBO_rep2	L001	HEK293	2	rpf	15000000
+RNA_rep1	L001	HEK293	1	rnaseq	15000000
+RNA_rep2	L001	HEK293	2	rnaseq	15000000

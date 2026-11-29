@@ -1,0 +1,9 @@
+# Simulated ENCODE eCLIP sample sheet.
+# Rows sharing a pool_id with inline_barcodes are multiplexed into one raw FASTQ pair,
+# directly matching SnakeVerse's eCLIP preprocessing.input_stage: raw contract.
+sample_id	unit_id	condition	replicate	library_type	target	pool_id	input_sample_id	inline_barcodes	n_reads
+PUM2_IP_1	L001	K562	1	ip	PUM2	pool_1	PUM2_SMI_1	A01=AAGCAAT,B06=GGCTTGT	5000000
+PUM2_IP_2	L001	K562	2	ip	PUM2	pool_1	PUM2_SMI_2	C01=ACAAGTT,D08=TGGTCAC	5000000
+PUM2_SMI_1	L001	K562	1	sm_input	PUM2				5000000
+PUM2_SMI_2	L001	K562	2	sm_input	PUM2				5000000
+TAG_CTL_1	L001	K562	1	tag_control	tag				3000000

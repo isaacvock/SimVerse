@@ -1,0 +1,45 @@
+# Single-RBP 1D equilibrium binding grammar (shared by eCLIP/ecCLIP/PAR-CLIP and STAMP/HyperTRIBE).
+schema_version: 2
+domain: rbp_binding
+
+structure:
+  mode: none                    # none | stem_loop_scanner | rnaplfold
+  stem_min_bp: 4
+  loop_min_nt: 3
+  loop_max_nt: 8
+
+factors:
+  RBP_A:
+    target_name: PUM2
+    compartment: cytoplasmic    # cytoplasmic | nuclear | both
+    footprint_nt: 8
+    concentration: 1.0          # dimensionless free [RBP] scaling overall occupancy saturation
+    background_affinity: 0.0004 # non-specific baseline binding weight per nucleotide
+    cds_ribosome_eviction: 0.65 # fraction reduction of occupancy inside translated CDS
+    region_weights:
+      utr5: 0.35
+      cds: 0.35
+      utr3: 1.00
+      intron: 0.05
+    motifs:
+      - name: canonical_PRE
+        pattern: "UGUA[AUC]AUA"
+        ddg: -6.5               # kcal/mol-like affinity (more negative = stronger binding)
+        structure_gate: none    # none | unpaired | stem_loop
+        structure_gamma: 1.0
+      - name: degenerate_PRE
+        pattern: "UGUA[ACGU]AU[ACGU]"
+        ddg: -3.8
+        structure_gate: none
+        structure_gamma: 1.0
+    landmark_rules:
+      # Optional splice-junction enrichment or steric exclusion (set multiplier: 1.0 to disable)
+      junction_window_nt: 80
+      junction_multiplier: 1.0
+    cooperativity:
+      window_nt: 60
+      interaction_ddg: -1.4     # avidity boost when two footprints bind within window_nt
+
+heterotypic_interactions: []
+
+custom_hook: ""

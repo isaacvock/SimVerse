@@ -1,0 +1,6 @@
+# Active SimVerse run pointer.
+# Initialize a run with:
+#   python config/bin/simflow.py init-run --modality nrseq --recipe slam_seq --genome hg38 --run-name example_slam
+# Switch runs with:
+#   python config/bin/simflow.py activate-run <run-name>
+run_config: ""

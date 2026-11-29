@@ -1,0 +1,24 @@
+# Sequencing instrument & Phred quality/error physics profile.
+# Run-level read lengths, layout, and strandedness live in config/runs/<run>.yaml;
+# this profile owns low-level Phred score generation and base-call substitution behavior.
+profile: illumina_novaseq
+params:
+  # Phred quality model:
+  #   markov_novaseq: realistic 4-bin NovaSeq Phred distribution (Q12, Q25, Q32, Q37)
+  #                   with 3'-end cycle decay and mate-2 degradation.
+  #   constant:       fixed ASCII Phred score (e.g., constant_phred: 40 -> 'I').
+  quality_model: markov_novaseq
+  constant_phred: 40
+  r1_mean_phred: 36.0
+  r2_mean_phred: 34.0
+  cycle_decay_slope: 0.035
+
+  # Multiply Phred-implied error probability (10^(-Q/10)) by error_scale.
+  # Set to 0.0 for noiseless base-calling benchmarks.
+  error_scale: 1.0
+
+  # Substitution matrix bias: Illumina errors enrich A<->C and G<->T transversions slightly.
+  transversion_weight: 1.4
+
+  # Streaming chunk size (molecules per worker batch before shuffling and bgzf/gzip flush).
+  chunk_molecules: 250000

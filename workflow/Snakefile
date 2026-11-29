@@ -1,0 +1,109 @@
+from pathlib import Path
+import importlib.util
+import shlex
+import sys
+
+configfile: "config/config.yaml"
+
+container: "docker://docker.io/isaacvock/snakeverse-base:0.1.0"
+
+if hasattr(workflow, "source_path"):
+    WORKFLOW_DIR = Path(workflow.source_path("Snakefile")).resolve().parent
+    workflow_file = lambda path: str(Path(workflow.source_path(path)).resolve())
+else:
+    WORKFLOW_DIR = Path("workflow").resolve()
+    workflow_file = lambda path: str((WORKFLOW_DIR / path).resolve())
+
+WORKFLOW_LIB_DIR = Path(workflow_file("lib/config.py")).parent
+if str(WORKFLOW_LIB_DIR) not in sys.path:
+    sys.path.insert(0, str(WORKFLOW_LIB_DIR))
+
+WORKFLOW_LIB_MODULES = [
+    ("simverse_config", "lib/config.py"),
+    ("samples", "lib/samples.py"),
+    ("refs", "lib/refs.py"),
+    ("validation", "lib/validation.py"),
+    ("snakeverse_bridge", "lib/snakeverse_bridge.py"),
+]
+
+for module_name, module_path in WORKFLOW_LIB_MODULES:
+    source_path = workflow_file(module_path)
+    spec = importlib.util.spec_from_file_location(module_name, source_path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Could not import workflow module {module_name} from {source_path}")
+    loaded_module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = loaded_module
+    spec.loader.exec_module(loaded_module)
+
+simverse_config = sys.modules["simverse_config"]
+get_results_dir = simverse_config.get_results_dir
+resolve_config_from_mapping = simverse_config.resolve_config_from_mapping
+
+from refs import (
+    accessibility_cache_path,
+    needs_rnaplfold,
+    needs_salmon_quant,
+    rnaplfold_requires_build,
+    salmon_index_dir,
+    transcriptome_cache_path,
+)
+from samples import (
+    all_fastq_targets,
+    is_paired_run,
+    load_samples,
+    pool_groups,
+    unpooled_units,
+)
+from validation import validate_resolved_config
+
+RESOLVED_CONFIG = resolve_config_from_mapping(config)
+config.update(RESOLVED_CONFIG)
+
+RESULTS_DIR = get_results_dir(config)
+PROJECT_ROOT = config["_simflow"]["project_root"]
+ACTIVE_CONFIGFILE = config["_simflow"]["configfile"]
+SIMVERSE_CLI = workflow_file("simverse/cli.py")
+
+SAMPLES = load_samples(config["samples"], config["modality"], PROJECT_ROOT)
+VALIDATION_ERRORS, VALIDATION_WARNINGS = validate_resolved_config(config, SAMPLES)
+if VALIDATION_ERRORS:
+    raise ValueError(
+        "SimVerse config validation failed:\n  - " + "\n  - ".join(VALIDATION_ERRORS)
+    )
+for warning in VALIDATION_WARNINGS:
+    print(f"SimVerse warning: {warning}")
+
+TIER = str(config["simulation_tier"])
+TX_CACHE = transcriptome_cache_path(config, RESULTS_DIR)
+ACC_CACHE = accessibility_cache_path(config, RESULTS_DIR)
+LATENT_CACHE = f"{RESULTS_DIR}/cache/latent_state.pkl.gz"
+METADATA_JSON = f"{RESULTS_DIR}/run_metadata.json"
+
+
+def rule_res(name: str, key: str, default: int) -> int:
+    block = (config.get("resources") or {}).get(name) or {}
+    return int(block.get(key, default))
+
+
+SIM_TARGETS = [METADATA_JSON, LATENT_CACHE]
+if TIER in {"counts_and_tracks", "raw_fastq"}:
+    SIM_TARGETS.append(f"{RESULTS_DIR}/counts/transcript_counts.tsv.gz")
+if TIER == "raw_fastq":
+    SIM_TARGETS.extend(all_fastq_targets(config, SAMPLES, RESULTS_DIR))
+    if bool(((config.get("modules") or {}).get("snakeverse_export") or {}).get("enabled", True)):
+        SIM_TARGETS.append(f"{RESULTS_DIR}/snakeverse/.handoff.done")
+
+
+rule all:
+    input:
+        SIM_TARGETS
+
+
+include: workflow_file("rules/reference.smk")
+include: workflow_file("rules/latent.smk")
+
+if TIER in {"counts_and_tracks", "raw_fastq"}:
+    include: workflow_file("rules/counts.smk")
+
+if TIER == "raw_fastq":
+    include: workflow_file("rules/fastq.smk")

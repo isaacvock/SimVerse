@@ -1,0 +1,6 @@
+# Pass-through regulatory configuration for empirical-abundance bulk RNA-seq.
+schema_version: 2
+domain: none
+structure:
+  mode: none
+custom_hook: ""

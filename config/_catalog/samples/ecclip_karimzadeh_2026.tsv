@@ -1,0 +1,6 @@
+# Simulated Karimzadeh et al. ecCLIP sample sheet (8-nt UMI-only R2 + single-end R1 alignment in SnakeVerse).
+sample_id	unit_id	condition	replicate	library_type	target	pool_id	input_sample_id	inline_barcodes	n_reads
+PUM2_ecIP_1	L001	K562	1	ip	PUM2		PUM2_ecSMI_1		5000000
+PUM2_ecIP_2	L001	K562	2	ip	PUM2		PUM2_ecSMI_2		5000000
+PUM2_ecSMI_1	L001	K562	1	sm_input	PUM2				5000000
+PUM2_ecSMI_2	L001	K562	2	sm_input	PUM2				5000000

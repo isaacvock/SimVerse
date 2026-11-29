@@ -1,0 +1,5 @@
+# Simulated bulk RNA-seq sample sheet.
+sample_id	unit_id	condition	replicate	n_reads
+RNA_rep1	L001	HEK293	1	15000000
+RNA_rep2	L001	HEK293	2	15000000
+RNA_rep3	L001	HEK293	3	15000000

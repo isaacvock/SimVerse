@@ -1,0 +1,76 @@
+# Single-label nucleotide-recoding RNA-seq (SLAM-seq / TimeLapse-seq / TUC-seq; s4U -> TC).
+schema_version: 2
+
+created_from:
+  recipe: slam_seq
+  version: 1
+
+project:
+  name: example_project
+  run_name: "{{RUN_NAME}}"
+
+modality: nrseq
+simulation_tier: raw_fastq        # latent_biology | counts_and_tracks | raw_fastq
+seed: 42
+
+samples: config/samples/{{RUN_NAME}}.tsv
+regulatory: config/regulatory/{{RUN_NAME}}.yaml
+reference: config/references/{{GENOME}}.yaml
+results_dir: results/{{RUN_NAME}}
+
+modules:
+  abundance:
+    enabled: true
+    simulate_premrna: true
+    replicate_dispersion: 0.02    # Negative-Binomial biological dispersion across replicates (0 = exact)
+
+  kinetics:
+    enabled: true
+    kinetic_model: simple         # simple (fn_mat = 1 - exp(-kdeg*tl), fn_pre = 1) | two_step_ode
+    min_kproc: 0.25               # hr^-1 floor used only when kinetic_model == two_step_ode
+    recoding:
+      labels:
+        s4U:
+          mut_type: TC
+          p_new_mean: 0.055       # mean conversion rate on newly synthesized molecules
+          p_new_concentration: 35 # Beta-Binomial concentration (null/0 = exact Binomial)
+          p_old: 0.0015           # background conversion rate on pre-existing & -s4U molecules
+          dropout_per_conv: 0.0   # optional 4sU RT arrest probability per converted base (0 = off)
+
+  library_prep:
+    enabled: true
+    layout: paired                # paired | single
+    read_length: 100
+    strandedness: reverse         # reverse | forward | unstranded
+    profile_fragmentation: fragmentation
+    pcr_amplification:
+      enabled: false
+      profile: pcr_umi
+    umi:
+      enabled: false
+    inline_barcodes:
+      enabled: false
+    adapters:
+      enabled: true
+      read1: AGATCGGAAGAGCACACGTCTGAACTCCAGTCA
+      read2: AGATCGGAAGAGCGTCGTGTAGGGAAAGAGTGT
+
+  sequencing:
+    enabled: true
+    profile: illumina_novaseq
+
+  diagnostics:
+    enabled: true
+    plots: true
+
+  snakeverse_export:
+    enabled: true
+    assay: generic
+
+resources:
+  build_transcriptome: {threads: 2, mem_mb: 4096, runtime_min: 30}
+  build_rnaplfold: {threads: 8, mem_mb: 8192, runtime_min: 120}
+  salmon: {threads: 8, mem_mb: 16384, runtime_min: 180}
+  latent_biology: {threads: 2, mem_mb: 8192, runtime_min: 30}
+  counts_and_tracks: {threads: 2, mem_mb: 8192, runtime_min: 30}
+  simulate_fastq: {threads: 8, mem_mb: 8192, runtime_min: 120}

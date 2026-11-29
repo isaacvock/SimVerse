@@ -1,0 +1,82 @@
+# 4sU PAR-CLIP simulation: UV 365nm crosslinking at 4sU residues with diagnostic T->C transitions.
+schema_version: 2
+
+created_from:
+  recipe: parclip_4su
+  version: 1
+
+project:
+  name: example_project
+  run_name: "{{RUN_NAME}}"
+
+modality: eclip
+simulation_tier: raw_fastq
+seed: 42
+
+samples: config/samples/{{RUN_NAME}}.tsv
+regulatory: config/regulatory/{{RUN_NAME}}.yaml
+reference: config/references/{{GENOME}}.yaml
+results_dir: results/{{RUN_NAME}}
+
+modules:
+  abundance:
+    enabled: true
+    simulate_premrna: true
+    replicate_dispersion: 0.03
+
+  clip_physics:
+    enabled: true
+    protocol: parclip
+    uv_bias:
+      U: 1.0
+      G: 0.04
+      C: 0.02
+      A: 0.02
+    rt_truncation_prob: 0.15      # PAR-CLIP mostly reads through 4sU crosslinks with T->C transition
+    readthrough_deletion_prob: 0.02
+    readthrough_mut_type: TC
+    readthrough_mut_prob: 0.65
+    ip_signal_fraction: 0.78
+    sminput_signal_leakage: 0.02
+    contaminant_fraction: 0.02
+
+  library_prep:
+    enabled: true
+    layout: single
+    read_length: 50
+    strandedness: forward
+    profile_fragmentation: fragmentation
+    pcr_amplification:
+      enabled: true
+      profile: pcr_umi
+    inline_barcodes:
+      enabled: false
+    umi:
+      enabled: false
+    r1_5prime_prefix: ""
+    poly_a_tail_prob: 0.0
+    adapters:
+      enabled: true
+      barcode_aware: false
+      read1: TGGAATTCTCGGGTGCCAAGG
+      read2: ""
+
+  sequencing:
+    enabled: true
+    profile: illumina_novaseq
+
+  diagnostics:
+    enabled: true
+    plots: true
+
+  snakeverse_export:
+    enabled: true
+    assay: generic
+
+resources:
+  build_transcriptome: {threads: 2, mem_mb: 4096, runtime_min: 30}
+  build_rnaplfold: {threads: 8, mem_mb: 8192, runtime_min: 120}
+  salmon: {threads: 8, mem_mb: 16384, runtime_min: 180}
+  latent_biology: {threads: 2, mem_mb: 8192, runtime_min: 30}
+  counts_and_tracks: {threads: 2, mem_mb: 8192, runtime_min: 30}
+  simulate_fastq: {threads: 8, mem_mb: 8192, runtime_min: 120}

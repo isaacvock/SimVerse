@@ -1,0 +1,85 @@
+# APOBEC1-fusion RBP mutational profiling (STAMP / DART-seq; C-to-U -> CT edits).
+schema_version: 2
+
+created_from:
+  recipe: stamp
+  version: 1
+
+project:
+  name: example_project
+  run_name: "{{RUN_NAME}}"
+
+modality: mutational_profiling
+simulation_tier: raw_fastq
+seed: 42
+
+samples: config/samples/{{RUN_NAME}}.tsv
+regulatory: config/regulatory/{{RUN_NAME}}.yaml
+reference: config/references/{{GENOME}}.yaml
+results_dir: results/{{RUN_NAME}}
+
+modules:
+  abundance:
+    enabled: true
+    simulate_premrna: false
+    replicate_dispersion: 0.02
+
+  deaminase_physics:
+    enabled: true
+    editors:
+      APOBEC1:
+        factor: RBP_A
+        mut_type: CT
+        max_bound_rate: 0.30
+        background_rate: 0.003
+        reach_kernel:
+          mode: asymmetric_gaussian
+          upstream_peak_nt: -20
+          downstream_peak_nt: 25
+          sigma_nt: 40.0
+          max_distance_nt: 160
+          footprint_exclusion_nt: 4
+        context_preference:
+          # APOBEC1 strongly prefers 5'-A/U and 3'-A/U (ACU/UCA/UCU motifs).
+          five_prime_weights: {U: 1.5, A: 1.3, C: 0.5, G: 0.4}
+          three_prime_weights: {A: 1.4, U: 1.3, C: 0.7, G: 0.6}
+          structure_preference: none   # none | unpaired | paired
+
+  library_prep:
+    enabled: true
+    layout: paired
+    read_length: 100
+    strandedness: reverse
+    profile_fragmentation: fragmentation
+    pcr_amplification:
+      enabled: true
+      profile: pcr_umi
+    inline_barcodes:
+      enabled: false
+    umi:
+      enabled: false
+    adapters:
+      enabled: true
+      read1: AGATCGGAAGAGCACACGTCTGAACTCCAGTCA
+      read2: AGATCGGAAGAGCGTCGTGTAGGGAAAGAGTGT
+
+  sequencing:
+    enabled: true
+    profile: illumina_novaseq
+
+  diagnostics:
+    enabled: true
+    plots: true
+
+  snakeverse_export:
+    enabled: true
+    assay: mutational_profiling
+    recipe_hint: stamp
+
+resources:
+  build_transcriptome: {threads: 2, mem_mb: 4096, runtime_min: 30}
+  build_rnaplfold: {threads: 8, mem_mb: 8192, runtime_min: 120}
+  salmon: {threads: 8, mem_mb: 16384, runtime_min: 180}
+  latent_biology: {threads: 2, mem_mb: 8192, runtime_min: 30}
+  counts_and_tracks: {threads: 2, mem_mb: 8192, runtime_min: 30}
+  simulate_fastq: {threads: 8, mem_mb: 8192, runtime_min: 120}

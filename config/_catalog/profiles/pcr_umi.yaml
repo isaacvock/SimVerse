@@ -1,0 +1,19 @@
+# PCR amplification, library bottlenecking, and UMI/barcode error physics.
+# UMI sequences, roles (biological vs umi_only), and inline barcodes are owned by
+# the run file (modules.library_prep); this profile controls amplification noise.
+profile: pcr_umi
+params:
+  # PCR duplicate family model:
+  #   none:               1 sequenced read per captured cDNA molecule (no PCR duplicates).
+  #   negative_binomial:  realistic overdispersed clone sizes controlled by mean_family_size
+  #                       and dispersion (smaller dispersion = heavier PCR jackpot tails).
+  amplification_model: negative_binomial
+  mean_family_size: 2.5
+  family_dispersion: 1.2
+  max_family_size: 64
+
+  # Per-base substitution probability introduced during PCR cycles (shared by a sub-lineage)
+  # and per-UMI-base mutation probability (tests directional/adjacency UMI deduplication).
+  pcr_base_error_rate: 0.0001
+  umi_error_rate: 0.002
+  barcode_error_rate: 0.0005

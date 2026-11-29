@@ -1,0 +1,71 @@
+# Ribosome profiling (Ribo-seq) with 28-32 nt phased footprints, uORF scanning,
+# TASEP queuing, 3' adapter read-through, rRNA contaminants, and matched RNA-seq.
+schema_version: 2
+
+created_from:
+  recipe: riboseq_matched_rnaseq
+  version: 1
+
+project:
+  name: example_project
+  run_name: "{{RUN_NAME}}"
+
+modality: riboseq
+simulation_tier: raw_fastq
+seed: 42
+
+samples: config/samples/{{RUN_NAME}}.tsv
+regulatory: config/regulatory/{{RUN_NAME}}.yaml
+reference: config/references/{{GENOME}}.yaml
+results_dir: results/{{RUN_NAME}}
+
+modules:
+  abundance:
+    enabled: true
+    simulate_premrna: false
+    replicate_dispersion: 0.02
+
+  riboseq_physics:
+    enabled: true
+    rpf_read_length: 50           # SE 50-nt read covering 28-32 nt RPF + ~18-22 nt 3' adapter
+    rnaseq_read_length: 100       # matched RNA-seq read length (for library_type: rnaseq rows)
+    contaminant_rrna_fraction: 0.15
+    noncoding_background_fraction: 0.005
+
+  library_prep:
+    enabled: true
+    layout: single                # RPF libraries are single-end sense; matched rnaseq rows share single-end layout
+    read_length: 50
+    strandedness: forward
+    profile_fragmentation: fragmentation
+    pcr_amplification:
+      enabled: false
+      profile: pcr_umi
+    inline_barcodes:
+      enabled: false
+    umi:
+      enabled: false
+    adapters:
+      enabled: true
+      read1: AGATCGGAAGAGCACACGTCTGAACTCCAGTCAC
+      read2: ""
+
+  sequencing:
+    enabled: true
+    profile: illumina_novaseq
+
+  diagnostics:
+    enabled: true
+    plots: true
+
+  snakeverse_export:
+    enabled: true
+    assay: rnaseq
+
+resources:
+  build_transcriptome: {threads: 2, mem_mb: 4096, runtime_min: 30}
+  build_rnaplfold: {threads: 8, mem_mb: 8192, runtime_min: 120}
+  salmon: {threads: 8, mem_mb: 16384, runtime_min: 180}
+  latent_biology: {threads: 2, mem_mb: 8192, runtime_min: 30}
+  counts_and_tracks: {threads: 2, mem_mb: 8192, runtime_min: 30}
+  simulate_fastq: {threads: 8, mem_mb: 8192, runtime_min: 120}

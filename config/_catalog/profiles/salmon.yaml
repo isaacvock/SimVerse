@@ -1,0 +1,12 @@
+# Upstream Salmon configuration (used ONLY when reference.abundance_source.mode == 'fastq').
+profile: salmon
+params:
+  index:
+    kmer_len: 31
+  quant:
+    validate_mappings: true
+    gc_bias: true
+    seq_bias: true
+extra:
+  index: ""
+  quant: ""

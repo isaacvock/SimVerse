@@ -1,0 +1,45 @@
+# Sequence-to-translation regulatory grammar: Kozak + 5'UTR structure + uORF scanning + CDS TASEP.
+schema_version: 2
+domain: translation
+
+structure:
+  mode: stem_loop_scanner       # none | stem_loop_scanner | rnaplfold
+  stem_min_bp: 5
+  loop_min_nt: 3
+  loop_max_nt: 8
+
+initiation:
+  base_kinit: 0.08              # baseline ribosome initiations/sec on neutral Kozak without uORFs
+  max_kinit: 0.35
+  # Log-multiplier offsets around AUG (positions -6..-1 before A of AUG, +4 immediately after AUG):
+  kozak_minus3_purine_bonus: 0.45   # A/G at -3
+  kozak_plus4_guanine_bonus: 0.25   # G at +4
+  kozak_c_rich_leader_bonus: 0.10
+  cap_structure_window_nt: 50
+  cap_hairpin_repressive_weight: 0.50
+  uorf_scanning:
+    enabled: true
+    include_near_cognate: true
+    near_cognate_codons: [CUG, GUG]
+    near_cognate_capture_scale: 0.18
+    aug_base_capture_prob: 0.55
+    reinitiation_max_prob: 0.40     # short terminated uORFs permit partial 40S re-initiation
+    reinitiation_uorf_decay_nt: 90.0
+    reinitiation_spacer_scale_nt: 50.0
+
+elongation:
+  solver: analytic_queue            # analytic_queue | stochastic_tasep
+  ribosome_footprint_codons: 10
+  mean_kelong: 5.5                  # codons/sec
+  codon_optimality_spread: 0.35     # log-rate SD from optimal to non-optimal sense codons
+  poly_proline_stall_factor: 0.22   # relative decoding speed at PP / PPP motifs
+  poly_basic_stall_factor: 0.45     # relative speed after >=3 K/R residues in nascent exit tunnel
+  start_codon_dwell_factor: 0.30    # initiation-to-elongation transition pause at codon 0
+  stop_termination_rate: 0.85       # 1/sec release rate at stop codon (creates termination peak)
+  tasep_warmup_steps: 3000
+  tasep_sample_steps: 3000
+
+noise:
+  kinit_log_sd: 0.12
+
+custom_hook: ""

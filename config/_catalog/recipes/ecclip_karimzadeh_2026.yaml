@@ -1,0 +1,95 @@
+# Karimzadeh et al. (2026) ecCLIP simulation: 8-nt UMI-only R2, 5' 3-nt R1 template-switching
+# bases, poly(A) tailing, and elevated MarathonRT crosslink read-through.
+schema_version: 2
+
+created_from:
+  recipe: karimzadeh_ecclip_2026
+  version: 1
+
+project:
+  name: example_project
+  run_name: "{{RUN_NAME}}"
+
+modality: eclip
+simulation_tier: raw_fastq
+seed: 42
+
+samples: config/samples/{{RUN_NAME}}.tsv
+regulatory: config/regulatory/{{RUN_NAME}}.yaml
+reference: config/references/{{GENOME}}.yaml
+results_dir: results/{{RUN_NAME}}
+
+modules:
+  abundance:
+    enabled: true
+    simulate_premrna: true
+    replicate_dispersion: 0.03
+
+  clip_physics:
+    enabled: true
+    protocol: ecclip
+    uv_bias:
+      U: 1.0
+      G: 0.25
+      C: 0.15
+      A: 0.10
+    rt_truncation_prob: 0.30      # template-switching RT reads through most crosslink sites
+    readthrough_deletion_prob: 0.06
+    readthrough_mut_type: none
+    readthrough_mut_prob: 0.02
+    ip_signal_fraction: 0.75
+    sminput_signal_leakage: 0.03
+    contaminant_fraction: 0.02
+
+  library_prep:
+    enabled: true
+    layout: paired
+    read_length: 75
+    strandedness: forward         # R1 carries sense biological RNA sequence; R2 is 8-nt UMI-only
+    profile_fragmentation: fragmentation
+    pcr_amplification:
+      enabled: true
+      profile: pcr_umi
+    inline_barcodes:
+      enabled: false
+      read: R1
+      end: 5prime
+      pool_raw_fastqs: false
+    umi:
+      enabled: true
+      read1:
+        pattern: ""
+        location: 5prime
+        role: biological
+      read2:
+        pattern: NNNNNNNN
+        location: 5prime
+        role: umi_only
+    r1_5prime_prefix: GGG         # 3-nt 5' template-switching bases clipped by SnakeVerse ecCLIP recipe
+    poly_a_tail_prob: 0.85        # 3' poly(A) tail added prior to adapter read-through
+    adapters:
+      enabled: true
+      barcode_aware: false
+      read1: AGATCGGAAGAGCACACGTCTGAACTCCAGTCAC
+      read2: AGATCGGAAGAGCGTCGTGTAGGGAAAGAGTGT
+
+  sequencing:
+    enabled: true
+    profile: illumina_novaseq
+
+  diagnostics:
+    enabled: true
+    plots: true
+
+  snakeverse_export:
+    enabled: true
+    assay: eclip
+    recipe_hint: karimzadeh_ecclip_2026
+
+resources:
+  build_transcriptome: {threads: 2, mem_mb: 4096, runtime_min: 30}
+  build_rnaplfold: {threads: 8, mem_mb: 8192, runtime_min: 120}
+  salmon: {threads: 8, mem_mb: 16384, runtime_min: 180}
+  latent_biology: {threads: 2, mem_mb: 8192, runtime_min: 30}
+  counts_and_tracks: {threads: 2, mem_mb: 8192, runtime_min: 30}
+  simulate_fastq: {threads: 8, mem_mb: 8192, runtime_min: 120}

@@ -1,0 +1,79 @@
+# Sequence-to-stability regulatory grammar (generalizes simulate_stabilities.py to physical kinetics).
+schema_version: 2
+domain: stability
+
+structure:
+  # Structure evaluation mode:
+  #   none:               primary sequence + topological landmarks only (default)
+  #   stem_loop_scanner:  fast built-in Numba hairpin & flanking pairing scanner
+  #   rnaplfold:          ViennaRNA local unpaired probability track (built automatically if missing)
+  mode: none
+  stem_min_bp: 4
+  loop_min_nt: 3
+  loop_max_nt: 8
+
+baseline:
+  # CDS / m6A baseline mode:
+  #   mechanistic_m6a_codon: first-principles EJC-occluded DRACH m6A decay + codon optimality + NMD
+  #   fitted_ols:            fit 5-fold CV OLS on 61 sense-codon logits + CDS junction density
+  #                          using reference.measured_kdeg_table (exact simulate_stabilities.py behavior)
+  #   none:                  zero baseline (pure 3'UTR motif grammar)
+  mode: mechanistic_m6a_codon
+  codon_pseudocount: 0.5
+  junction_pseudocount: 1.0
+  mechanistic_params:
+    drach_pattern: "[AGU][AG]AC[ACU]"
+    ejc_exclusion_nt: 100       # splice-junction proximity window where EJC sterically blocks m6A
+    drach_per_site_effect: 0.12
+    codon_optimality_weight: 0.35
+    nmd_ejc_downstream_nt: 55   # stop codon >55 nt upstream of last exon-exon junction triggers NMD
+    nmd_log_kdeg_boost: 1.10
+
+motifs:
+  global_multiplier: 1.0
+  # Each AUUUA core receives its longest matching ARE class once (nonamer > heptamer > pentamer).
+  definitions:
+    PRE:          {pattern: "UGUA[AUC]AUA", effect: 0.20, region: utr3, structure_gate: none}
+    ARE_nonamer:  {pattern: "UUAUUUAUU",    effect: 0.25, region: utr3, family: ARE, priority: 3}
+    ARE_heptamer: {pattern: "UAUUUAU",      effect: 0.10, region: utr3, family: ARE, priority: 2}
+    ARE_pentamer: {pattern: "AUUUA",        effect: 0.05, region: utr3, family: ARE, priority: 1}
+    let7:         {pattern: "CUACCUC",      effect: 0.08, region: utr3}
+    miR16:        {pattern: "UGCUGCU",      effect: 0.08, region: utr3}
+    GRE:          {pattern: "UGUUUGUUUGU",  effect: 0.08, region: utr3}
+    miR19:        {pattern: "UUUGCAC",      effect: 0.08, region: utr3}
+    miR17:        {pattern: "GCACUUU",      effect: 0.08, region: utr3}
+    CDE_hairpin:  {pattern: "UUC[CU][AG][CU]GAA", effect: 0.0, region: utr3, structure_gate: stem_loop}
+
+position_rule:
+  enabled: true
+  landmark: utr3_3prime         # utr3_3prime | stop_codon
+  floor: 0.10
+  decay_length_nt: 500.0
+
+cooperativity:
+  - motif_a: PRE
+    motif_b: PRE
+    max_separation_nt: 200
+    bonus: 0.06
+    position_combination: geometric_mean
+
+saturation_cap: null            # optional asymptotic cap C: C*(1 - exp(-effect/C))
+
+length_normalization:
+  mode: utr                     # none | utr | target
+  knots: 6
+  centering_population: all     # all | measured
+
+noise:
+  latent_sd: 0.15               # Gaussian biological residual SD on standardized log_kdeg scale
+  output_scale: center          # center | direct | zscore
+
+physical_rate_mapping:
+  # Maps standardized log_kdeg target Y_i onto physical kdeg_i (hr^-1):
+  #   kdeg_i = clip((ln(2) / median_half_life_hr) * exp(Y_i * log_kdeg_sd_natural), min_kdeg, max_kdeg)
+  median_half_life_hr: 3.5
+  log_kdeg_sd_natural: 0.60
+  min_kdeg: 0.02
+  max_kdeg: 4.00
+
+custom_hook: ""                 # optional path/to/hook.py:transform_stability

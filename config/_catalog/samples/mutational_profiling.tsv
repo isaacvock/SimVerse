@@ -1,0 +1,7 @@
+# Simulated RBP mutational profiling sample sheet (HyperTRIBE, STAMP, MAPIT-seq / PIE-seq).
+# library_type: treated | negative_control
+sample_id	unit_id	condition	replicate	library_type	target	n_reads
+RBP_rep1	L001	K562	1	treated	PUM2	10000000
+RBP_rep2	L001	K562	2	treated	PUM2	10000000
+CTRL_rep1	L001	K562	1	negative_control	GFP	8000000
+CTRL_rep2	L001	K562	2	negative_control	GFP	8000000
