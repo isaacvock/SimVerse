@@ -161,7 +161,8 @@ def position_weight(distance: np.ndarray | float, floor: float, decay_length: fl
 def saturate(values: np.ndarray, cap: float | None) -> np.ndarray:
     if cap is None or cap <= 0:
         return values.copy()
-    return -float(cap) * np.expm1(-values / float(cap))
+    c = float(cap)
+    return np.sign(values) * (-c * np.expm1(-np.abs(values) / c))
 
 
 def frozen_spline_length_correction(
