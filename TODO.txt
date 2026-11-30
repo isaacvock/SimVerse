@@ -1,0 +1,4 @@
+1. Better comments on the config parameters in all the yaml files
+2. Don't call the recipe slam_seq, and don't have a tilac recipe!!
+3. Motif-specific positional effect rules
+4. Allow users to trim fastq files on the fly
