@@ -15,17 +15,19 @@ if TX_CACHE_NEEDS_BUILD or SALMON_ACTIVE:
         threads: rule_res("build_transcriptome", "threads", 2)
         resources:
             mem_mb=rule_res("build_transcriptome", "mem_mb", 4096),
-            runtime=rule_res("build_transcriptome", "runtime_min", 30),
+            runtime_min=rule_res("build_transcriptome", "runtime_min", 30),
         log:
             f"{RESULTS_DIR}/logs/build_transcriptome_cache.log",
         conda:
-            "../envs/simverse.yaml"
+            workflow_file("envs/simverse.yaml")
         params:
-            cli=SIMVERSE_CLI,
+            cli=lambda wildcards: stage_simverse_cli(),
             cfg=ACTIVE_CONFIGFILE,
             sfa_arg=(f"--salmon-fasta {shlex.quote(SALMON_FASTA)}" if SALMON_ACTIVE else ""),
         shell:
             """
+            set -euo pipefail
+            mkdir -p $(dirname {output.cache:q}) $(dirname {log:q})
             python {params.cli:q} build-transcriptome \
                 --configfile {params.cfg:q} {params.sfa_arg} > {log:q} 2>&1
             """
@@ -45,11 +47,11 @@ if SALMON_ACTIVE:
         threads: rule_res("salmon", "threads", 8)
         resources:
             mem_mb=rule_res("salmon", "mem_mb", 16384),
-            runtime=rule_res("salmon", "runtime_min", 180),
+            runtime_min=rule_res("salmon", "runtime_min", 180),
         log:
             f"{RESULTS_DIR}/logs/salmon_index_empirical.log",
         conda:
-            "../envs/salmon.yaml"
+            workflow_file("envs/salmon.yaml")
         params:
             kmer=int(
                 (((config.get("profiles") or {}).get("salmon") or {})
@@ -59,6 +61,8 @@ if SALMON_ACTIVE:
             ),
         shell:
             """
+            set -euo pipefail
+            mkdir -p $(dirname {output.idx:q}) $(dirname {log:q})
             salmon index -t {input.fasta:q} -i {output.idx:q} -k {params.kmer} -p {threads} > {log:q} 2>&1
             """
 
@@ -72,11 +76,11 @@ if SALMON_ACTIVE:
         threads: rule_res("salmon", "threads", 8)
         resources:
             mem_mb=rule_res("salmon", "mem_mb", 16384),
-            runtime=rule_res("salmon", "runtime_min", 180),
+            runtime_min=rule_res("salmon", "runtime_min", 180),
         log:
             f"{RESULTS_DIR}/logs/salmon_quant_empirical.log",
         conda:
-            "../envs/salmon.yaml"
+            workflow_file("envs/salmon.yaml")
         params:
             outdir=f"{RESULTS_DIR}/cache/salmon_empirical",
             reads_arg=(
@@ -86,6 +90,8 @@ if SALMON_ACTIVE:
             ),
         shell:
             """
+            set -euo pipefail
+            mkdir -p {params.outdir:q} $(dirname {log:q})
             salmon quant -i {input.idx:q} -l A {params.reads_arg} \
                 --validateMappings -p {threads} -o {params.outdir:q} > {log:q} 2>&1
             """
@@ -101,16 +107,18 @@ if rnaplfold_requires_build(config, RESULTS_DIR):
         threads: rule_res("build_rnaplfold", "threads", 8)
         resources:
             mem_mb=rule_res("build_rnaplfold", "mem_mb", 8192),
-            runtime=rule_res("build_rnaplfold", "runtime_min", 120),
+            runtime_min=rule_res("build_rnaplfold", "runtime_min", 120),
         log:
             f"{RESULTS_DIR}/logs/build_rnaplfold_cache.log",
         conda:
-            "../envs/viennarna.yaml"
+            workflow_file("envs/viennarna.yaml")
         params:
-            cli=SIMVERSE_CLI,
+            cli=lambda wildcards: stage_simverse_cli(),
             cfg=ACTIVE_CONFIGFILE,
         shell:
             """
+            set -euo pipefail
+            mkdir -p $(dirname {output.npz:q}) $(dirname {log:q})
             python {params.cli:q} build-rnaplfold \
                 --configfile {params.cfg:q} --threads {threads} > {log:q} 2>&1
             """

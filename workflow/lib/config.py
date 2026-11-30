@@ -41,6 +41,11 @@ def _project_root_from_configfile(configfile: str | Path) -> Path:
     configfile_path = configfile_path.resolve()
     if configfile_path.parent.name == "config":
         return configfile_path.parent.parent
+    if (
+        configfile_path.parent.name == "runs"
+        and configfile_path.parent.parent.name == "config"
+    ):
+        return configfile_path.parent.parent.parent
     return Path.cwd().resolve()
 
 
@@ -119,15 +124,26 @@ def load_technical_profiles(
 
 
 def resolve_config(configfile: str | Path) -> dict[str, Any]:
-    """Resolve an active pointer into one run, one regulatory grammar, one reference, and profiles."""
+    """Resolve an active pointer (or direct v2 run config) into one run, regulatory grammar, reference, and profiles."""
     project_root = _project_root_from_configfile(configfile)
     config_path = resolve_project_path(configfile, project_root)
     pointer_config = load_yaml(config_path)
+    is_direct_run = (
+        not pointer_config.get("run_config")
+        and pointer_config.get("schema_version") == 2
+        and bool(pointer_config.get("modality"))
+    )
+    fallback_root = (
+        _config_root_from_run_config(config_path)
+        if is_direct_run
+        else config_path.parent
+    )
     return resolve_config_from_mapping(
         pointer_config,
         project_root=project_root,
         configfile_label=display_project_path(config_path, project_root),
-        fallback_config_root=config_path.parent,
+        fallback_config_root=fallback_root,
+        direct_run_path=config_path if is_direct_run else None,
     )
 
 
@@ -136,18 +152,37 @@ def resolve_config_from_mapping(
     project_root: str | Path | None = None,
     configfile_label: str = "<snakemake config>",
     fallback_config_root: str | Path | None = None,
+    direct_run_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Resolve Snakemake's merged mapping using its active run pointer."""
+    """Resolve Snakemake's merged mapping using its active run pointer or direct v2 run config."""
+    if (
+        isinstance(pointer_config.get("_simflow"), dict)
+        and isinstance(pointer_config.get("reference"), dict)
+        and isinstance(pointer_config.get("regulatory_config"), dict)
+    ):
+        return deepcopy(pointer_config)
+
     root = Path(project_root).resolve() if project_root else Path.cwd().resolve()
     run_config_value = pointer_config.get("run_config")
-    if not run_config_value:
+    if run_config_value:
+        run_config_path = resolve_project_path(str(run_config_value), root)
+        run_config = load_yaml(run_config_path)
+    elif pointer_config.get("schema_version") == 2 and pointer_config.get("modality"):
+        if direct_run_path is not None:
+            run_config_path = resolve_project_path(direct_run_path, root)
+        elif configfile_label and not configfile_label.startswith("<"):
+            run_config_path = resolve_project_path(configfile_label, root)
+        else:
+            raise ConfigError(
+                f"{configfile_label} is a direct v2 run mapping without a resolvable file path"
+            )
+        run_config = deepcopy(pointer_config)
+    else:
         raise ConfigError(
             f"{configfile_label} must define a non-empty run_config "
             "(initialize one with: python config/bin/simflow.py init-run ...)"
         )
 
-    run_config_path = resolve_project_path(str(run_config_value), root)
-    run_config = load_yaml(run_config_path)
     if run_config.get("schema_version") != 2:
         raise ConfigError(
             f"Run config must use schema_version: 2: {display_project_path(run_config_path, root)}"

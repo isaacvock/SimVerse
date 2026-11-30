@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import threading
 
 import pytest
 import yaml
@@ -302,4 +306,132 @@ def test_snakemake_dryrun_dag_across_tiers_and_rnaplfold(
     )
     assert dry2.returncode == 0, f"Snakemake rnaplfold dry-run failed:\n{dry2.stderr}\n{dry2.stdout}"
     assert "build_rnaplfold_cache" in dry2.stdout
+
+
+class _QuietHandler(SimpleHTTPRequestHandler):
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+        return
+
+
+def test_snakedeploy_thin_deployment_and_remote_source_cache(
+    tmp_path: Path, mini_reference_dir: Path
+) -> None:
+    """Verify thin Snakedeploy deployments (no local workflow/lib, envs, or simverse) work via remote source-cache."""
+    thin = tmp_path / "snakedeploy_proj"
+    (thin / "config").mkdir(parents=True, exist_ok=True)
+    shutil.copytree(SIMVERSE_ROOT / "config" / "_catalog", thin / "config" / "_catalog")
+    shutil.copytree(SIMVERSE_ROOT / "config" / "bin", thin / "config" / "bin")
+    shutil.copy2(SIMVERSE_ROOT / "config" / "config.yaml", thin / "config" / "config.yaml")
+    assert not (thin / "workflow" / "lib").exists()
+
+    init_res = _run_simflow(
+        thin,
+        "init-run",
+        "--modality",
+        "nrseq",
+        "--recipe",
+        "slam_seq",
+        "--genome",
+        "mini",
+        "--run-name",
+        "sd_slam",
+    )
+    assert init_res.returncode == 0, init_res.stderr
+
+    ref_file = thin / "config" / "references" / "mini.yaml"
+    ref_doc = yaml.safe_load(ref_file.read_text(encoding="utf-8"))
+    ref_doc["reference"]["fasta"] = (mini_reference_dir / "genome.fa").as_posix()
+    ref_doc["reference"]["gtf"] = (mini_reference_dir / "genes.gtf").as_posix()
+    ref_doc["reference"]["abundance_source"]["quant_file"] = (
+        mini_reference_dir / "quant.sf"
+    ).as_posix()
+    ref_doc["reference"]["measured_kdeg_table"] = (
+        mini_reference_dir / "measured_kdegs.csv"
+    ).as_posix()
+    ref_file.write_text(yaml.safe_dump(ref_doc, sort_keys=False), encoding="utf-8")
+
+    # Standalone simflow explain + validate without workflow/lib/
+    exp_res = _run_simflow(thin, "explain")
+    assert exp_res.returncode == 0, exp_res.stderr
+    assert "sd_slam" in exp_res.stdout
+
+    val_res = _run_simflow(thin, "validate")
+    assert val_res.returncode == 0, f"{val_res.stderr}\n{val_res.stdout}"
+
+    # Direct v2 run_config resolution (--configfile config/runs/sd_slam.yaml) via cli.py
+    cli_res = subprocess.run(
+        [
+            sys.executable,
+            str(SIMVERSE_ROOT / "workflow" / "simverse" / "cli.py"),
+            "build-transcriptome",
+            "--configfile",
+            "config/runs/sd_slam.yaml",
+        ],
+        cwd=thin,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert cli_res.returncode == 0, f"Direct run_config CLI call failed:\n{cli_res.stderr}"
+
+    smk_bin = shutil.which("snakemake") or "/home/isaac/miniforge3/envs/snakemake/bin/snakemake"
+    if not Path(smk_bin).exists():
+        pytest.skip("snakemake binary not available in test environment")
+
+    # Serve SIMVERSE_ROOT over HTTP so Snakemake exercises its lazy RemoteSourceFile runtime-cache
+    # identically to github("isaacvock/SimVerse", path="workflow/Snakefile", branch="main").
+    handler = partial(_QuietHandler, directory=str(SIMVERSE_ROOT))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        (thin / "workflow").mkdir(parents=True, exist_ok=True)
+        (thin / "workflow" / "Snakefile").write_text(
+            'configfile: "config/config.yaml"\n\n'
+            "module simverse:\n"
+            f'    snakefile: "http://127.0.0.1:{port}/workflow/Snakefile"\n'
+            "    config: config\n\n"
+            "use rule * from simverse as *\n",
+            encoding="utf-8",
+        )
+
+        dry_sd = subprocess.run(
+            [smk_bin, "--configfile", "config/config.yaml", "--cores", "2", "--dry-run"],
+            cwd=thin,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        assert dry_sd.returncode == 0, (
+            f"Snakedeploy remote module dry-run failed:\n{dry_sd.stderr}\n{dry_sd.stdout}"
+        )
+        assert "simulate_unit_fastq_pe" in dry_sd.stdout
+
+        # Also execute Tier 1 end-to-end from Snakemake's remote runtime-cache!
+        run_file = thin / "config" / "runs" / "sd_slam.yaml"
+        run_doc = yaml.safe_load(run_file.read_text(encoding="utf-8"))
+        run_doc["simulation_tier"] = "latent_biology"
+        run_file.write_text(yaml.safe_dump(run_doc, sort_keys=False), encoding="utf-8")
+
+        env = os.environ.copy()
+        py_bin_dir = str(Path(sys.executable).parent)
+        env["PATH"] = f"{py_bin_dir}{os.pathsep}{env.get('PATH', '')}"
+
+        exec_sd = subprocess.run(
+            [smk_bin, "--configfile", "config/config.yaml", "--cores", "2"],
+            cwd=thin,
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        assert exec_sd.returncode == 0, (
+            f"Snakedeploy remote module execution failed:\n{exec_sd.stderr}\n{exec_sd.stdout}"
+        )
+        assert (thin / "results" / "sd_slam" / "run_metadata.json").exists()
+        assert (thin / "results" / "sd_slam" / "ground_truth" / "abundances.tsv.gz").exists()
+    finally:
+        server.shutdown()
+        server.server_close()
 

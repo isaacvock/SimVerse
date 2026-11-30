@@ -8,15 +8,17 @@ rule run_counts_and_tracks:
     threads: rule_res("counts_and_tracks", "threads", 2)
     resources:
         mem_mb=rule_res("counts_and_tracks", "mem_mb", 8192),
-        runtime=rule_res("counts_and_tracks", "runtime_min", 30),
+        runtime_min=rule_res("counts_and_tracks", "runtime_min", 30),
     log:
         f"{RESULTS_DIR}/logs/run_counts_and_tracks.log",
     conda:
-        "../envs/simverse.yaml"
+        workflow_file("envs/simverse.yaml")
     params:
-        cli=SIMVERSE_CLI,
+        cli=lambda wildcards: stage_simverse_cli(),
         cfg=ACTIVE_CONFIGFILE,
     shell:
         """
+        set -euo pipefail
+        mkdir -p $(dirname {output.tx_counts:q}) $(dirname {log:q})
         python {params.cli:q} run-counts --configfile {params.cfg:q} > {log:q} 2>&1
         """

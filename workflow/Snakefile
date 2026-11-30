@@ -3,20 +3,17 @@ import importlib.util
 import shlex
 import sys
 
-configfile: "config/config.yaml"
+if Path("config/config.yaml").exists():
+    configfile: "config/config.yaml"
 
 container: "docker://docker.io/isaacvock/snakeverse-base:0.1.0"
 
 if hasattr(workflow, "source_path"):
     WORKFLOW_DIR = Path(workflow.source_path("Snakefile")).resolve().parent
-    workflow_file = lambda path: str(Path(workflow.source_path(path)).resolve())
+    _raw_workflow_file = lambda path: str(Path(workflow.source_path(path)).resolve())
 else:
     WORKFLOW_DIR = Path("workflow").resolve()
-    workflow_file = lambda path: str((WORKFLOW_DIR / path).resolve())
-
-WORKFLOW_LIB_DIR = Path(workflow_file("lib/config.py")).parent
-if str(WORKFLOW_LIB_DIR) not in sys.path:
-    sys.path.insert(0, str(WORKFLOW_LIB_DIR))
+    _raw_workflow_file = lambda path: str((WORKFLOW_DIR / path).resolve())
 
 WORKFLOW_LIB_MODULES = [
     ("simverse_config", "lib/config.py"),
@@ -25,6 +22,62 @@ WORKFLOW_LIB_MODULES = [
     ("validation", "lib/validation.py"),
     ("snakeverse_bridge", "lib/snakeverse_bridge.py"),
 ]
+
+# Every workflow asset (conda env YAMLs, included .smk rules, workflow/lib modules, and the
+# workflow/simverse Python package) must be registered with workflow.source_path at top-level
+# Snakefile load time while workflow.current_basedir points to SimVerse's workflow/ root.
+# This ensures Snakedeploy's lazy remote source-cache fetches all assets both on the controller
+# and on remote cluster worker nodes, and prevents included rules/*.smk or deferred lambdas from
+# resolving paths relative to the wrong directory.
+WORKFLOW_ASSETS = [
+    "envs/simverse.yaml",
+    "envs/salmon.yaml",
+    "envs/viennarna.yaml",
+    "rules/reference.smk",
+    "rules/latent.smk",
+    "rules/counts.smk",
+    "rules/fastq.smk",
+    "lib/__init__.py",
+    "lib/config.py",
+    "lib/samples.py",
+    "lib/refs.py",
+    "lib/validation.py",
+    "lib/snakeverse_bridge.py",
+    "simverse/__init__.py",
+    "simverse/io_utils.py",
+    "simverse/transcriptome.py",
+    "simverse/structure.py",
+    "simverse/abundance.py",
+    "simverse/grammar.py",
+    "simverse/cli.py",
+    "simverse/domains/__init__.py",
+    "simverse/domains/stability.py",
+    "simverse/domains/rbp.py",
+    "simverse/domains/translation.py",
+    "simverse/engine/__init__.py",
+    "simverse/engine/numba_kernels.py",
+    "simverse/engine/tier2_counts.py",
+    "simverse/engine/fastq_simulator.py",
+]
+
+RESOLVED_WORKFLOW_FILES = {
+    rel_path: _raw_workflow_file(rel_path) for rel_path in WORKFLOW_ASSETS
+}
+
+
+def workflow_file(path: str) -> str:
+    if path in RESOLVED_WORKFLOW_FILES:
+        return RESOLVED_WORKFLOW_FILES[path]
+    return _raw_workflow_file(path)
+
+
+def stage_simverse_cli() -> str:
+    """Return the staged runtime-cache path to simverse/cli.py with all package modules present."""
+    return RESOLVED_WORKFLOW_FILES["simverse/cli.py"]
+
+WORKFLOW_LIB_DIR = Path(workflow_file("lib/config.py")).parent
+if str(WORKFLOW_LIB_DIR) not in sys.path:
+    sys.path.insert(0, str(WORKFLOW_LIB_DIR))
 
 for module_name, module_path in WORKFLOW_LIB_MODULES:
     source_path = workflow_file(module_path)
@@ -56,13 +109,18 @@ from samples import (
 )
 from validation import validate_resolved_config
 
-RESOLVED_CONFIG = resolve_config_from_mapping(config)
+_SNK_CONFIGFILES = list(getattr(workflow, "configfiles", []) or [])
+_ACTIVE_POINTER = str(_SNK_CONFIGFILES[0]) if _SNK_CONFIGFILES else "config/config.yaml"
+
+RESOLVED_CONFIG = resolve_config_from_mapping(
+    config, configfile_label=_ACTIVE_POINTER
+)
 config.update(RESOLVED_CONFIG)
 
 RESULTS_DIR = get_results_dir(config)
 PROJECT_ROOT = config["_simflow"]["project_root"]
-ACTIVE_CONFIGFILE = config["_simflow"]["configfile"]
-SIMVERSE_CLI = workflow_file("simverse/cli.py")
+# Pass the resolved run_config path (or active pointer) so worker CLI calls never receive a placeholder label
+ACTIVE_CONFIGFILE = config["_simflow"]["run_config"]
 
 SAMPLES = load_samples(config["samples"], config["modality"], PROJECT_ROOT)
 VALIDATION_ERRORS, VALIDATION_WARNINGS = validate_resolved_config(config, SAMPLES)

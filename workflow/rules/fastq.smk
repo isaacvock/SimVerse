@@ -17,16 +17,18 @@ if POOLS:
             threads: rule_res("simulate_fastq", "threads", 4)
             resources:
                 mem_mb=rule_res("simulate_fastq", "mem_mb", 8192),
-                runtime=rule_res("simulate_fastq", "runtime_min", 120),
+                runtime_min=rule_res("simulate_fastq", "runtime_min", 120),
             log:
                 f"{RESULTS_DIR}/logs/simulate_fastq_pool_{{pool}}.log",
             conda:
-                "../envs/simverse.yaml"
+                workflow_file("envs/simverse.yaml")
             params:
-                cli=SIMVERSE_CLI,
+                cli=lambda wildcards: stage_simverse_cli(),
                 cfg=ACTIVE_CONFIGFILE,
             shell:
                 """
+                set -euo pipefail
+                mkdir -p $(dirname {output.r1:q}) $(dirname {log:q})
                 python {params.cli:q} simulate-fastq \
                     --configfile {params.cfg:q} --target-pool {wildcards.pool:q} > {log:q} 2>&1
                 """
@@ -44,16 +46,18 @@ if POOLS:
             threads: rule_res("simulate_fastq", "threads", 4)
             resources:
                 mem_mb=rule_res("simulate_fastq", "mem_mb", 8192),
-                runtime=rule_res("simulate_fastq", "runtime_min", 120),
+                runtime_min=rule_res("simulate_fastq", "runtime_min", 120),
             log:
                 f"{RESULTS_DIR}/logs/simulate_fastq_pool_{{pool}}.log",
             conda:
-                "../envs/simverse.yaml"
+                workflow_file("envs/simverse.yaml")
             params:
-                cli=SIMVERSE_CLI,
+                cli=lambda wildcards: stage_simverse_cli(),
                 cfg=ACTIVE_CONFIGFILE,
             shell:
                 """
+                set -euo pipefail
+                mkdir -p $(dirname {output.r1:q}) $(dirname {log:q})
                 python {params.cli:q} simulate-fastq \
                     --configfile {params.cfg:q} --target-pool {wildcards.pool:q} > {log:q} 2>&1
                 """
@@ -74,16 +78,18 @@ if SOLO_UNITS:
             threads: rule_res("simulate_fastq", "threads", 4)
             resources:
                 mem_mb=rule_res("simulate_fastq", "mem_mb", 8192),
-                runtime=rule_res("simulate_fastq", "runtime_min", 120),
+                runtime_min=rule_res("simulate_fastq", "runtime_min", 120),
             log:
                 f"{RESULTS_DIR}/logs/simulate_fastq_unit_{{unit}}.log",
             conda:
-                "../envs/simverse.yaml"
+                workflow_file("envs/simverse.yaml")
             params:
-                cli=SIMVERSE_CLI,
+                cli=lambda wildcards: stage_simverse_cli(),
                 cfg=ACTIVE_CONFIGFILE,
             shell:
                 """
+                set -euo pipefail
+                mkdir -p $(dirname {output.r1:q}) $(dirname {log:q})
                 python {params.cli:q} simulate-fastq \
                     --configfile {params.cfg:q} --target-unit {wildcards.unit:q} > {log:q} 2>&1
                 """
@@ -101,16 +107,18 @@ if SOLO_UNITS:
             threads: rule_res("simulate_fastq", "threads", 4)
             resources:
                 mem_mb=rule_res("simulate_fastq", "mem_mb", 8192),
-                runtime=rule_res("simulate_fastq", "runtime_min", 120),
+                runtime_min=rule_res("simulate_fastq", "runtime_min", 120),
             log:
                 f"{RESULTS_DIR}/logs/simulate_fastq_unit_{{unit}}.log",
             conda:
-                "../envs/simverse.yaml"
+                workflow_file("envs/simverse.yaml")
             params:
-                cli=SIMVERSE_CLI,
+                cli=lambda wildcards: stage_simverse_cli(),
                 cfg=ACTIVE_CONFIGFILE,
             shell:
                 """
+                set -euo pipefail
+                mkdir -p $(dirname {output.r1:q}) $(dirname {log:q})
                 python {params.cli:q} simulate-fastq \
                     --configfile {params.cfg:q} --target-unit {wildcards.unit:q} > {log:q} 2>&1
                 """
@@ -124,15 +132,17 @@ rule export_snakeverse_handoff:
     threads: 1
     resources:
         mem_mb=1024,
-        runtime=10,
+        runtime_min=10,
     log:
         f"{RESULTS_DIR}/logs/export_snakeverse_handoff.log",
     conda:
-        "../envs/simverse.yaml"
+        workflow_file("envs/simverse.yaml")
     params:
-        cli=SIMVERSE_CLI,
+        cli=lambda wildcards: stage_simverse_cli(),
         cfg=ACTIVE_CONFIGFILE,
     shell:
         """
+        set -euo pipefail
+        mkdir -p $(dirname {output.done:q}) $(dirname {log:q})
         python {params.cli:q} export-handoff --configfile {params.cfg:q} > {log:q} 2>&1
         """
