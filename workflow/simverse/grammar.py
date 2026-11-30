@@ -22,25 +22,32 @@ SENSE_CODONS = tuple(
 )
 CODON_FEATURES = [f"logit_codon_{c}" for c in SENSE_CODONS]
 
-# Empirical-direction human codon optimality scores in [-1, +1]
-# (GC3 / optimal human tRNA codons positive -> faster elongation & higher stability;
-#  AU3 / rare wobble codons negative -> slower elongation & CCR4-NOT destabilization).
-_OPTIMAL_HIGH = {
-    "CUG", "AUC", "GAC", "GAG", "UUC", "GGC", "GCC", "ACC", "CCC", "UCC",
-    "AAG", "CAG", "AAC", "UAC", "CAC", "GUG", "ACG", "GCG", "CCG", "UCG",
+# Empirical human Codon Stability Coefficients (CSC = corr(codon_freq, -log_kdeg);
+# derived across 12,742 MANE Select transcripts in pan-cell human NR-seq RDC_PCA_dataset,
+# r = 0.9966 agreement with HEK293 NR-seq and consistent with Wu et al. 2019 eLife).
+# Positive values = stabilizing/optimal codons; negative values = destabilizing/non-optimal codons.
+HUMAN_CSC: dict[str, float] = {
+    "AAA": -0.0591, "AAC": +0.0289, "AAG": +0.1133, "AAU": -0.0134, "ACA": -0.0103, "ACC": +0.0537,
+    "ACG": -0.0026, "ACU": -0.0852, "AGA": -0.0916, "AGC": -0.1605, "AGG": -0.0875, "AGU": -0.1622,
+    "AUA": -0.0080, "AUC": +0.1816, "AUG": +0.1780, "AUU": +0.0850, "CAA": -0.0867, "CAC": -0.1806,
+    "CAG": -0.0337, "CAU": -0.1754, "CCA": -0.0729, "CCC": -0.1054, "CCG": -0.1236, "CCU": -0.0797,
+    "CGA": +0.0057, "CGC": -0.0415, "CGG": +0.0025, "CGU": +0.0337, "CUA": -0.0015, "CUC": +0.0427,
+    "CUG": +0.0988, "CUU": -0.0226, "GAA": -0.0245, "GAC": +0.0629, "GAG": +0.0235, "GAU": +0.0920,
+    "GCA": +0.0651, "GCC": +0.0417, "GCG": -0.0531, "GCU": +0.1222, "GGA": +0.0644, "GGC": +0.0079,
+    "GGG": +0.0018, "GGU": +0.0812, "GUA": +0.0221, "GUC": +0.1368, "GUG": +0.1584, "GUU": +0.0693,
+    "UAC": +0.0753, "UAU": +0.0409, "UCA": -0.1573, "UCC": -0.1023, "UCG": -0.1266, "UCU": -0.1121,
+    "UGC": -0.0618, "UGG": +0.0793, "UGU": -0.1846, "UUA": -0.0537, "UUC": +0.0863, "UUG": +0.0152,
+    "UUU": +0.0322,
 }
-_NONOPTIMAL_LOW = {
-    "UUA", "AUA", "CUA", "GUA", "UCA", "ACA", "CCA", "GCA", "UUU", "AAU",
-    "UAU", "CAU", "GAU", "UGU", "CGU", "AGU", "GGU", "CCU", "ACU", "GCU",
-}
+
+# Scaled [-0.75, +0.75] human codon optimality index used by the ribosome elongation rate model
 HUMAN_CODON_OPTIMALITY: dict[str, float] = {
-    c: (0.75 if c in _OPTIMAL_HIGH else (-0.75 if c in _NONOPTIMAL_LOW else 0.05))
-    for c in SENSE_CODONS
+    c: round(4.0 * v, 4) for c, v in HUMAN_CSC.items()
 }
 
 
 def compute_codon_features(cds_in_frame: str, pseudocount: float = 0.5) -> tuple[dict[str, Any], dict[str, int]]:
-    """Compute 61 sense-codon logits, counts, and mean codon optimality score."""
+    """Compute 61 sense-codon logits, counts, and empirical human mean CSC score."""
     rna = cds_in_frame.upper().replace("T", "U")
     counts = Counter(rna[i : i + 3] for i in range(0, len(rna) - 2, 3))
     sense_count = sum(counts[c] for c in SENSE_CODONS)
@@ -51,7 +58,7 @@ def compute_codon_features(cds_in_frame: str, pseudocount: float = 0.5) -> tuple
         arr = np.array([counts[c] for c in SENSE_CODONS], dtype=np.float64)
         p = (arr + pseudocount) / (sense_count + len(SENSE_CODONS) * pseudocount)
         opt_score = float(
-            sum(counts[c] * HUMAN_CODON_OPTIMALITY[c] for c in SENSE_CODONS) / sense_count
+            sum(counts[c] * HUMAN_CSC[c] for c in SENSE_CODONS) / sense_count
         )
     logits = np.log(p) - np.log1p(-p)
     features: dict[str, Any] = dict(zip(CODON_FEATURES, logits))

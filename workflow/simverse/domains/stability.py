@@ -123,35 +123,59 @@ def _fit_ols_baseline(
     return base_df, coef_df, cv_df, fit_meta
 
 
+def _safe_zscore(values: np.ndarray) -> np.ndarray:
+    if len(values) == 0:
+        return values.copy()
+    sd = float(values.std(ddof=0))
+    if sd <= 1e-12:
+        return np.zeros(len(values), dtype=np.float64)
+    return (values - float(values.mean())) / sd
+
+
 def _compute_mechanistic_baseline(
     bundle: TranscriptomeBundle,
     features_df: pd.DataFrame,
     mech_cfg: dict[str, Any],
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
-    """First-principles EJC-occluded DRACH m6A decay + sense-codon optimality + NMD."""
+    """First-principles EJC-unoccluded DRACH m6A density + empirical human CSC + NMD."""
     drach_pat = str(mech_cfg.get("drach_pattern", "[AGU][AG]AC[ACU]")).upper().replace("T", "U")
     drach_re = re.compile(f"(?=({drach_pat}))")
     ejc_excl = int(mech_cfg.get("ejc_exclusion_nt", 100))
-    drach_eff = float(mech_cfg.get("drach_per_site_effect", 0.12))
-    codon_w = float(mech_cfg.get("codon_optimality_weight", 0.35))
+    pseudo_kb = float(mech_cfg.get("density_pseudolength_kb", 0.50))
+    std_comps = bool(mech_cfg.get("standardize_components", True))
+    m6a_sd_w = float(mech_cfg.get("m6a_sd_weight", 0.52))
+    codon_sd_w = float(
+        mech_cfg.get("codon_sd_weight", mech_cfg.get("codon_optimality_weight", 0.32))
+    )
+    legacy_drach_scale = float(mech_cfg.get("drach_per_site_effect", 0.04))
+
+    sc_cfg = mech_cfg.get("stop_codon_preference") or {}
+    sc_enabled = bool(sc_cfg.get("enabled", False)) if isinstance(sc_cfg, dict) else False
+    sc_decay = float(sc_cfg.get("decay_length_nt", 400.0)) if isinstance(sc_cfg, dict) else 400.0
+    sc_max_mult = float(sc_cfg.get("max_multiplier", 2.5)) if isinstance(sc_cfg, dict) else 2.5
+
+    sat_cfg = mech_cfg.get("m6a_saturation") or {}
+    sat_enabled = bool(sat_cfg.get("enabled", False)) if isinstance(sat_cfg, dict) else False
+    sat_mode = str(sat_cfg.get("mode", "count_blend")).lower() if isinstance(sat_cfg, dict) else "count_blend"
+    half_sat = float(sat_cfg.get("half_sat", 25.0)) if isinstance(sat_cfg, dict) else 25.0
+    blend_w = float(sat_cfg.get("blend_weight", 0.30)) if isinstance(sat_cfg, dict) else 0.30
+
     nmd_dist = int(mech_cfg.get("nmd_ejc_downstream_nt", 55))
     nmd_boost = float(mech_cfg.get("nmd_log_kdeg_boost", 1.10))
 
-    codon_contrib = np.zeros(len(features_df), dtype=np.float64)
-    m6a_contrib = np.zeros(len(features_df), dtype=np.float64)
-    nmd_contrib = np.zeros(len(features_df), dtype=np.float64)
-    active_m6a_counts = np.zeros(len(features_df), dtype=np.int32)
-    occluded_m6a_counts = np.zeros(len(features_df), dtype=np.int32)
+    n_tx = len(features_df)
+    codon_csc = features_df["mean_codon_optimality"].to_numpy(dtype=np.float64)
+    nmd_contrib = np.zeros(n_tx, dtype=np.float64)
+    active_m6a_counts = np.zeros(n_tx, dtype=np.int32)
+    occluded_m6a_counts = np.zeros(n_tx, dtype=np.int32)
+    weighted_m6a_sites = np.zeros(n_tx, dtype=np.float64)
+    drach_density = np.zeros(n_tx, dtype=np.float64)
 
     for idx, tid in enumerate(features_df["transcript_id"]):
         rec = bundle.transcripts[tid]
-        # Optimal codons stabilize mRNA (negative contribution to log_kdeg)
-        opt_val = float(features_df["mean_codon_optimality"].iloc[idx])
-        codon_contrib[idx] = -codon_w * opt_val
-
-        # Scan DRACH sites across internal exons / CDS + 3'UTR, occluded within ejc_excl of any splice junction
         active_cnt = 0
         occl_cnt = 0
+        w_sum = 0.0
         for hit in drach_re.finditer(rec.rna_sequence):
             a_pos = hit.start() + 2  # central methylated A in DRACH
             if rec.is_coding and a_pos < rec.cds_start:
@@ -160,9 +184,17 @@ def _compute_mechanistic_baseline(
                 occl_cnt += 1
             else:
                 active_cnt += 1
+                if sc_enabled:
+                    d_stop = abs(a_pos - rec.utr3_start)
+                    w_sum += 1.0 + (sc_max_mult - 1.0) * math.exp(-d_stop / sc_decay)
+                else:
+                    w_sum += 1.0
+
         active_m6a_counts[idx] = active_cnt
         occluded_m6a_counts[idx] = occl_cnt
-        m6a_contrib[idx] = active_cnt * drach_eff
+        weighted_m6a_sites[idx] = w_sum
+        eff_len_kb = ((rec.cds_length + rec.utr3_length) / 1000.0) + max(pseudo_kb, 1e-3)
+        drach_density[idx] = w_sum / eff_len_kb
 
         # Nonsense-mediated decay (NMD): stop codon > nmd_dist upstream of the 3'-most exon-exon junction
         if rec.is_coding and rec.junctions_tx:
@@ -170,10 +202,28 @@ def _compute_mechanistic_baseline(
             if (last_junc - rec.utr3_start) > nmd_dist:
                 nmd_contrib[idx] = nmd_boost
 
-    # Center codon + m6A baseline so baseline mean is 0 (NMD remains a positive destabilizing spike)
-    raw_cm = codon_contrib + m6a_contrib
-    intercept = -float(raw_cm.mean()) if len(raw_cm) else 0.0
-    baseline = intercept + raw_cm + nmd_contrib
+    # Optional saturation response on m6A burden
+    if not sat_enabled:
+        m6a_signal = drach_density.copy()
+    elif sat_mode == "density_cap":
+        m6a_signal = -half_sat * np.expm1(-drach_density / half_sat)
+    else:
+        # count_blend: combine EJC-unoccluded DRACH density with saturating total site count
+        sat_cnt = -np.expm1(-weighted_m6a_sites / half_sat)
+        m6a_signal = (1.0 - blend_w) * _safe_zscore(drach_density) + blend_w * _safe_zscore(sat_cnt)
+
+    if std_comps:
+        # Optimal codons (positive CSC) stabilize mRNA -> negative contribution to log_kdeg
+        codon_contrib = -codon_sd_w * _safe_zscore(codon_csc)
+        m6a_contrib = m6a_sd_w * _safe_zscore(m6a_signal)
+        intercept = 0.0
+    else:
+        codon_contrib = -codon_sd_w * codon_csc
+        m6a_contrib = legacy_drach_scale * m6a_signal
+        raw_cm = codon_contrib + m6a_contrib
+        intercept = -float(raw_cm.mean()) if len(raw_cm) else 0.0
+
+    baseline = intercept + codon_contrib + m6a_contrib + nmd_contrib
 
     base_df = pd.DataFrame(
         {
@@ -183,6 +233,8 @@ def _compute_mechanistic_baseline(
             "m6a_or_junction_contribution": m6a_contrib,
             "nmd_contribution": nmd_contrib,
             "active_drach_count": active_m6a_counts,
+            "weighted_active_drach": weighted_m6a_sites,
+            "unoccluded_drach_density_per_kb": drach_density,
             "ejc_occluded_drach_count": occluded_m6a_counts,
             "baseline": baseline,
             "is_measured": True,
@@ -193,8 +245,21 @@ def _compute_mechanistic_baseline(
         "mode": "mechanistic_m6a_codon",
         "fitted": False,
         "ejc_exclusion_nt": ejc_excl,
-        "drach_per_site_effect": drach_eff,
-        "codon_optimality_weight": codon_w,
+        "density_pseudolength_kb": pseudo_kb,
+        "standardize_components": std_comps,
+        "m6a_sd_weight": m6a_sd_w,
+        "codon_sd_weight": codon_sd_w,
+        "stop_codon_preference": {
+            "enabled": sc_enabled,
+            "decay_length_nt": sc_decay,
+            "max_multiplier": sc_max_mult,
+        },
+        "m6a_saturation": {
+            "enabled": sat_enabled,
+            "mode": sat_mode,
+            "half_sat": half_sat,
+            "blend_weight": blend_w,
+        },
         "nmd_triggered_transcripts": int((nmd_contrib > 0).sum()),
     }
     return base_df, meta
@@ -204,8 +269,11 @@ def _make_stability_plots(
     out_dir: Path,
     features_df: pd.DataFrame,
     components_df: pd.DataFrame,
-    kinetics_df: pd.DataFrame,
+    phys_cfg: dict[str, Any],
+    latent_sd: float,
+    measured_kdeg_path: Path | None = None,
 ) -> None:
+    """Render 4-panel stability diagnostics across all simulated coding genes."""
     os.environ.setdefault(
         "MPLCONFIGDIR", str(Path(tempfile.gettempdir()) / "matplotlib-simverse")
     )
@@ -213,29 +281,196 @@ def _make_stability_plots(
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    import matplotlib.ticker as mticker
 
     plot_dir = out_dir / "plots"
     plot_dir.mkdir(parents=True, exist_ok=True)
 
-    fig, axes = plt.subplots(1, 3, figsize=(15, 4.3))
-    axes[0].hist(components_df["simulated_log_kdeg"], bins=50, color="#2b5c8f", alpha=0.85)
-    axes[0].set(xlabel="Simulated log_kdeg (standardized)", ylabel="Transcripts", title="Latent log_kdeg distribution")
+    med_hl = float(phys_cfg.get("median_half_life_hr", 3.5))
+    nat_sd = float(phys_cfg.get("log_kdeg_sd_natural", 0.55))
+    min_kdeg = float(phys_cfg.get("min_kdeg", 0.015))
+    max_kdeg = float(phys_cfg.get("max_kdeg", 4.00))
+    base_kdeg = math.log(2.0) / med_hl
 
-    mat_kin = kinetics_df.loc[~kinetics_df["is_premrna"]]
-    half_lives = np.log(2.0) / np.clip(mat_kin["kdeg_hr"].to_numpy(), 1e-6, None)
-    axes[1].hist(np.clip(half_lives, 0, 24), bins=50, color="#3b8c66", alpha=0.85)
-    axes[1].set(xlabel="Simulated half-life (hr, clipped at 24h)", ylabel="Transcripts", title="Physical mRNA half-lives")
+    sim_y = components_df["simulated_log_kdeg"].to_numpy(dtype=np.float64)
+    raw_kdeg = base_kdeg * np.exp(sim_y * nat_sd)
+    clipped_kdeg = np.clip(raw_kdeg, min_kdeg, max_kdeg)
+    half_lives = np.log(2.0) / np.clip(clipped_kdeg, 1e-6, None)
+    pct_clipped = float(((raw_kdeg <= min_kdeg) | (raw_kdeg >= max_kdeg)).mean() * 100.0)
+    n_genes = len(sim_y)
 
-    lengths = features_df["utr3_length"].to_numpy()
+    # Optional empirical reference overlay if a valid measured_kdeg_table is configured
+    emp_df: pd.DataFrame | None = None
+    emp_vals: np.ndarray | None = None
+    emp_r: float | None = None
+    if measured_kdeg_path is not None and measured_kdeg_path.is_file():
+        try:
+            raw_emp = pd.read_csv(measured_kdeg_path, usecols=["transcript_id", "log_kdeg"]).dropna()
+            merged_emp = components_df[["transcript_id", "simulated_log_kdeg"]].merge(
+                features_df[["transcript_id", "utr3_length"]], on="transcript_id", how="inner"
+            ).merge(raw_emp, on="transcript_id", how="inner")
+            if len(merged_emp) >= 10:
+                emp_df = merged_emp
+                emp_vals = merged_emp["log_kdeg"].to_numpy(dtype=np.float64)
+                if np.std(emp_vals) > 0 and np.std(merged_emp["simulated_log_kdeg"]) > 0:
+                    emp_r = float(
+                        np.corrcoef(merged_emp["simulated_log_kdeg"].to_numpy(), emp_vals)[0, 1]
+                    )
+        except Exception:
+            emp_df = None
+
+    fig, axes = plt.subplots(2, 2, figsize=(14.5, 9.8))
+
+    # Panel (0, 0): Unclipped latent log_kdeg distribution across all genes
+    ax00 = axes[0, 0]
+    pooled_y = np.concatenate([sim_y, emp_vals]) if emp_vals is not None else sim_y
+    y_lo, y_hi = float(np.min(pooled_y)), float(np.max(pooled_y))
+    if y_lo == y_hi:
+        y_lo, y_hi = y_lo - 1.0, y_hi + 1.0
+    y_bins = np.linspace(y_lo, y_hi, 55)
+    sim_label = f"Simulated (n={n_genes:,}, SD={np.std(sim_y):.2f})"
+    if emp_r is not None:
+        sim_label = f"Simulated (n={n_genes:,}, r={emp_r:.2f})"
+    ax00.hist(sim_y, bins=y_bins, density=True, color="#2b5c8f", alpha=0.72, label=sim_label)
+    if emp_vals is not None:
+        ax00.hist(
+            emp_vals,
+            bins=y_bins,
+            density=True,
+            histtype="step",
+            color="#d95f02",
+            lw=2.0,
+            label=f"Empirical ref (n={len(emp_vals):,})",
+        )
+    ax00.set(
+        xlabel="Simulated log_kdeg (standardized, unclipped)",
+        ylabel="Density",
+        title="Latent log_kdeg distribution (all coding genes)",
+    )
+    ax00.legend(fontsize=8.5, loc="upper right")
+
+    # Panel (0, 1): Log-scale physical mRNA half-lives across all coding genes
+    ax01 = axes[0, 1]
+    hl_lo = min(0.20, float(np.min(half_lives)) * 0.90)
+    hl_hi = max(48.0, float(np.max(half_lives)) * 1.08)
+    hl_bins = np.geomspace(max(hl_lo, 1e-3), hl_hi, 55)
+    ax01.hist(
+        half_lives,
+        bins=hl_bins,
+        color="#3b8c66",
+        alpha=0.78,
+        label=f"Simulated (median={np.median(half_lives):.2f}h)",
+    )
+    if emp_vals is not None:
+        emp_hl = np.log(2.0) / np.clip(base_kdeg * np.exp(emp_vals * nat_sd), min_kdeg, max_kdeg)
+        emp_cnt, _ = np.histogram(emp_hl, bins=hl_bins)
+        ax01.stairs(
+            emp_cnt * (n_genes / max(len(emp_hl), 1)),
+            hl_bins,
+            color="#d95f02",
+            lw=2.0,
+            label="Implied empirical ref",
+        )
+    ax01.set_xscale("log")
+    ticks = [t for t in (0.125, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 64) if hl_lo <= t <= hl_hi]
+    if ticks:
+        ax01.set_xticks(ticks)
+    ax01.xaxis.set_major_formatter(mticker.ScalarFormatter())
+    ax01.set(
+        xlabel="Physical mRNA half-life (hr, log scale)",
+        ylabel="Transcripts",
+        title=f"Physical mRNA half-lives (all coding genes; clipped: {pct_clipped:.2f}%)",
+    )
+    ax01.legend(fontsize=8.5, loc="upper right")
+
+    # Panel (1, 0): Additive component SD breakdown
+    ax10 = axes[1, 0]
+    comp_specs: list[tuple[str, np.ndarray]] = []
+    if "codon_contribution" in components_df:
+        comp_specs.append(("Codon", components_df["codon_contribution"].to_numpy(dtype=np.float64)))
+    if "m6a_or_junction_contribution" in components_df:
+        comp_specs.append(("m6A / Junc", components_df["m6a_or_junction_contribution"].to_numpy(dtype=np.float64)))
+    if "raw_utr_effect" in components_df:
+        comp_specs.append(("Raw UTR", components_df["raw_utr_effect"].to_numpy(dtype=np.float64)))
+    if "adjusted_utr_effect" in components_df:
+        adj_arr = components_df["adjusted_utr_effect"].to_numpy(dtype=np.float64)
+        comp_specs.append(("Adj UTR", adj_arr - float(np.mean(adj_arr))))
+    if "standard_normal_noise" in components_df:
+        comp_specs.append(("Noise", latent_sd * components_df["standard_normal_noise"].to_numpy(dtype=np.float64)))
+    comp_specs.append(("Total log_kdeg", sim_y))
+
+    box_vals = [arr for _, arr in comp_specs]
+    box_labels = [f"{lbl}\n(SD={ np.std(arr):.2f})" for lbl, arr in comp_specs]
+    bp = ax10.boxplot(box_vals, tick_labels=box_labels, showfliers=False, patch_artist=True)
+    for patch in bp["boxes"]:
+        patch.set_facecolor("#dce6f2")
+        patch.set_edgecolor("#2b5c8f")
+    ax10.axhline(0.0, color="gray", ls="--", lw=0.9, alpha=0.7)
+    ax10.set(
+        ylabel="Contribution (standardized log_kdeg units)",
+        title="Latent component contributions (outliers omitted)",
+    )
+    ax10.tick_params(axis="x", labelsize=8.5)
+
+    # Panel (1, 1): 3' UTR length dependence (UTR motifs + total simulated log_kdeg + empirical)
+    ax11 = axes[1, 1]
+    lengths = features_df["utr3_length"].to_numpy(dtype=np.float64)
     if len(lengths) >= 10 and np.ptp(lengths) > 0:
         order = np.argsort(lengths, kind="stable")
         bins = [b for b in np.array_split(order, min(20, len(order))) if len(b)]
         x_m = [lengths[b].mean() for b in bins]
-        axes[2].plot(x_m, [components_df["raw_utr_effect"].to_numpy()[b].mean() for b in bins], "o--", label="Raw UTR effect")
-        axes[2].plot(x_m, [components_df["adjusted_utr_effect"].to_numpy()[b].mean() for b in bins], "s-", label="Length-adjusted UTR")
-        axes[2].set_xscale("symlog", linthresh=100)
-        axes[2].legend(fontsize=8)
-    axes[2].set(xlabel="3' UTR length (nt)", ylabel="Mean effect", title="3' UTR length dependence")
+        adj_arr = components_df["adjusted_utr_effect"].to_numpy(dtype=np.float64)
+        adj_centered = adj_arr - float(np.mean(adj_arr))
+        ax11.plot(
+            x_m,
+            [components_df["raw_utr_effect"].to_numpy(dtype=np.float64)[b].mean() for b in bins],
+            "o--",
+            color="#6c8ebf",
+            ms=4,
+            alpha=0.85,
+            label="Raw UTR motif effect",
+        )
+        ax11.plot(
+            x_m,
+            [adj_centered[b].mean() for b in bins],
+            "s-",
+            color="#2ca02c",
+            ms=4,
+            alpha=0.85,
+            label="Length-adjusted UTR (centered)",
+        )
+        ax11.plot(
+            x_m,
+            [sim_y[b].mean() for b in bins],
+            "^-",
+            color="#1f4e78",
+            lw=2.0,
+            ms=4.5,
+            label="Total simulated log_kdeg",
+        )
+        if emp_df is not None and np.ptp(emp_df["utr3_length"].to_numpy()) > 0:
+            el = emp_df["utr3_length"].to_numpy(dtype=np.float64)
+            ey = emp_df["log_kdeg"].to_numpy(dtype=np.float64)
+            e_ord = np.argsort(el, kind="stable")
+            e_bins = [b for b in np.array_split(e_ord, min(20, len(e_ord))) if len(b)]
+            ax11.plot(
+                [el[b].mean() for b in e_bins],
+                [ey[b].mean() for b in e_bins],
+                "d--",
+                color="#d95f02",
+                lw=1.7,
+                ms=4,
+                label="Empirical ref log_kdeg",
+            )
+        ax11.set_xscale("symlog", linthresh=100)
+        ax11.legend(fontsize=8.0, loc="best")
+    ax11.axhline(0.0, color="gray", ls=":", lw=0.8, alpha=0.7)
+    ax11.set(
+        xlabel="3' UTR length (nt, equal-count bins)",
+        ylabel="Mean effect / log_kdeg",
+        title="3' UTR length dependence (all coding genes)",
+    )
+
     fig.tight_layout()
     fig.savefig(plot_dir / "stability_diagnostics.png", dpi=150)
     plt.close(fig)
@@ -271,6 +506,7 @@ def simulate_stability_and_kinetics(
 
     pos_cfg = reg.get("position_rule") or {}
     pos_enabled = bool(pos_cfg.get("enabled", True))
+    pos_landmark = str(pos_cfg.get("landmark", "utr3_3prime"))
     pos_floor = float(pos_cfg.get("floor", 0.10))
     pos_decay = float(pos_cfg.get("decay_length_nt", 500.0))
 
@@ -284,8 +520,8 @@ def simulate_stability_and_kinetics(
     center_pop = str(lnorm_cfg.get("centering_population", "all"))
 
     noise_cfg = reg.get("noise") or {}
-    latent_sd = float(noise_cfg.get("latent_sd", 0.15))
-    out_scale = str(noise_cfg.get("output_scale", "center"))
+    latent_sd = float(noise_cfg.get("latent_sd", 0.65))
+    out_scale = str(noise_cfg.get("output_scale", "zscore"))
 
     feature_rows: list[dict[str, Any]] = []
     comp_rows: list[dict[str, Any]] = []
@@ -332,8 +568,13 @@ def simulate_stability_and_kinetics(
             site_sum = 0.0
             for s in sites:
                 mname = s["motif"]
+                dist_val = (
+                    s["start"]
+                    if pos_landmark == "stop_codon"
+                    else s["distance_to_region_3end"]
+                )
                 p_w = (
-                    float(position_weight(s["distance_to_region_3end"], pos_floor, pos_decay))
+                    float(position_weight(dist_val, pos_floor, pos_decay))
                     if pos_enabled
                     else 1.0
                 )
@@ -497,8 +738,8 @@ def simulate_stability_and_kinetics(
     # Physical rate mapping (k_deg in hr^-1) & steady-state k_syn, k_proc reconciliation
     phys_cfg = reg.get("physical_rate_mapping") or {}
     med_hl = float(phys_cfg.get("median_half_life_hr", 3.5))
-    nat_sd = float(phys_cfg.get("log_kdeg_sd_natural", 0.60))
-    min_kdeg = float(phys_cfg.get("min_kdeg", 0.02))
+    nat_sd = float(phys_cfg.get("log_kdeg_sd_natural", 0.55))
+    min_kdeg = float(phys_cfg.get("min_kdeg", 0.015))
     max_kdeg = float(phys_cfg.get("max_kdeg", 4.00))
 
     log_kdeg_lookup = dict(zip(comp_df["transcript_id"], comp_df["simulated_log_kdeg"]))
@@ -598,7 +839,12 @@ def simulate_stability_and_kinetics(
 
     diag_cfg = (config.get("modules") or {}).get("diagnostics") or {}
     if bool(diag_cfg.get("enabled", True)) and bool(diag_cfg.get("plots", True)) and not features_df.empty:
-        _make_stability_plots(out_dir, features_df, comp_df, kin_df)
+        raw_mpath = str((config.get("reference") or {}).get("measured_kdeg_table") or "").strip()
+        meas_path: Path | None = None
+        if raw_mpath:
+            mp = Path(raw_mpath)
+            meas_path = mp if mp.is_absolute() else (root / mp).resolve()
+        _make_stability_plots(out_dir, features_df, comp_df, phys_cfg, latent_sd, meas_path)
 
     (gt_dir / "stability_model_metadata.json").write_text(
         json.dumps(

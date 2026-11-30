@@ -14,7 +14,7 @@ structure:
 
 baseline:
   # CDS / m6A baseline mode:
-  #   mechanistic_m6a_codon: first-principles EJC-occluded DRACH m6A decay + codon optimality + NMD
+  #   mechanistic_m6a_codon: first-principles EJC-unoccluded DRACH m6A density + empirical human CSC + NMD
   #   fitted_ols:            fit 5-fold CV OLS on 61 sense-codon logits + CDS junction density
   #                          using reference.measured_kdeg_table (exact simulate_stabilities.py behavior)
   #   none:                  zero baseline (pure 3'UTR motif grammar)
@@ -23,10 +23,21 @@ baseline:
   junction_pseudocount: 1.0
   mechanistic_params:
     drach_pattern: "[AGU][AG]AC[ACU]"
-    ejc_exclusion_nt: 100       # splice-junction proximity window where EJC sterically blocks m6A
-    drach_per_site_effect: 0.12
-    codon_optimality_weight: 0.35
-    nmd_ejc_downstream_nt: 55   # stop codon >55 nt upstream of last exon-exon junction triggers NMD
+    ejc_exclusion_nt: 100            # splice-junction proximity window where EJC sterically blocks m6A
+    density_pseudolength_kb: 0.50    # smoothing pseudolength L0 (kb) in active_drach / ((CDS+UTR3 kb) + L0)
+    standardize_components: true     # z-score m6A and codon terms before applying SD weights
+    m6a_sd_weight: 0.52              # target SD of m6A baseline on standardized log_kdeg scale
+    codon_sd_weight: 0.32            # target SD of empirical human CSC codon optimality
+    stop_codon_preference:
+      enabled: false                 # toggle true for stronger m6A weight near the stop codon
+      decay_length_nt: 400.0         # exponential decay distance |pos - stop_codon| in nt
+      max_multiplier: 2.5            # site weight right at stop codon (decays toward 1.0 far from stop)
+    m6a_saturation:
+      enabled: false                 # toggle true for saturating m6A burden response
+      mode: count_blend              # count_blend (blend 1 - exp(-sites / half_sat) with density) | density_cap
+      half_sat: 25.0                 # characteristic site count (count_blend) or sites/kb cap (density_cap)
+      blend_weight: 0.30             # weight on saturating count when mode == count_blend
+    nmd_ejc_downstream_nt: 55        # stop codon >55 nt upstream of last exon-exon junction triggers NMD
     nmd_log_kdeg_boost: 1.10
 
 motifs:
@@ -57,7 +68,7 @@ cooperativity:
     bonus: 0.06
     position_combination: geometric_mean
 
-saturation_cap: null            # optional asymptotic cap C: C*(1 - exp(-effect/C))
+saturation_cap: 0.80            # optional asymptotic cap C: C*(1 - exp(-|effect|/C))*sign(effect); null = exact sum
 
 length_normalization:
   mode: utr                     # none | utr | target
@@ -65,15 +76,15 @@ length_normalization:
   centering_population: all     # all | measured
 
 noise:
-  latent_sd: 0.15               # Gaussian biological residual SD on standardized log_kdeg scale
-  output_scale: center          # center | direct | zscore
+  latent_sd: 0.65               # Gaussian biological residual SD on standardized log_kdeg scale
+  output_scale: zscore          # center | direct | zscore
 
 physical_rate_mapping:
   # Maps standardized log_kdeg target Y_i onto physical kdeg_i (hr^-1):
   #   kdeg_i = clip((ln(2) / median_half_life_hr) * exp(Y_i * log_kdeg_sd_natural), min_kdeg, max_kdeg)
   median_half_life_hr: 3.5
-  log_kdeg_sd_natural: 0.60
-  min_kdeg: 0.02
+  log_kdeg_sd_natural: 0.55
+  min_kdeg: 0.015
   max_kdeg: 4.00
 
 custom_hook: ""                 # optional path/to/hook.py:transform_stability

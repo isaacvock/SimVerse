@@ -174,6 +174,36 @@ def validate_resolved_config(
             errors.append(
                 "stability baseline.mode 'fitted_ols' requires reference.measured_kdeg_table"
             )
+        if bmode == "mechanistic_m6a_codon":
+            mparams = base_cfg.get("mechanistic_params") or {}
+            if float(mparams.get("density_pseudolength_kb", 0.5)) <= 0:
+                errors.append(
+                    "stability baseline.mechanistic_params.density_pseudolength_kb must be > 0"
+                )
+            sc_pref = mparams.get("stop_codon_preference") or {}
+            if isinstance(sc_pref, dict):
+                if float(sc_pref.get("decay_length_nt", 400.0)) <= 0:
+                    errors.append(
+                        "stability stop_codon_preference.decay_length_nt must be > 0"
+                    )
+                if float(sc_pref.get("max_multiplier", 2.0)) <= 0:
+                    errors.append(
+                        "stability stop_codon_preference.max_multiplier must be > 0"
+                    )
+            m6a_sat = mparams.get("m6a_saturation") or {}
+            if isinstance(m6a_sat, dict):
+                sat_mode = str(m6a_sat.get("mode", "count_blend"))
+                if sat_mode not in {"count_blend", "density_cap"}:
+                    errors.append(
+                        "stability m6a_saturation.mode must be count_blend or density_cap"
+                    )
+                if float(m6a_sat.get("half_sat", 25.0)) <= 0:
+                    errors.append("stability m6a_saturation.half_sat must be > 0")
+                bw = float(m6a_sat.get("blend_weight", 0.30))
+                if not (0.0 <= bw <= 1.0):
+                    errors.append(
+                        "stability m6a_saturation.blend_weight must lie in [0, 1]"
+                    )
         lnorm = str((reg.get("length_normalization") or {}).get("mode", "utr"))
         if lnorm not in {"none", "utr", "target"}:
             errors.append("stability length_normalization.mode must be none, utr, or target")

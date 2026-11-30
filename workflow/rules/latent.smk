@@ -1,4 +1,10 @@
 LATENT_INPUTS = [TX_CACHE]
+_reg_cfg_path = resolve_ref_path(config, str(config.get("regulatory") or ""))
+if _reg_cfg_path and _reg_cfg_path.exists():
+    LATENT_INPUTS.append(str(_reg_cfg_path))
+_samples_cfg_path = resolve_ref_path(config, str(config.get("samples") or ""))
+if _samples_cfg_path and _samples_cfg_path.exists():
+    LATENT_INPUTS.append(str(_samples_cfg_path))
 if needs_rnaplfold(config):
     LATENT_INPUTS.append(ACC_CACHE)
 if needs_salmon_quant(config):

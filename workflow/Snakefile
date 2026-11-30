@@ -96,6 +96,7 @@ from refs import (
     accessibility_cache_path,
     needs_rnaplfold,
     needs_salmon_quant,
+    resolve_ref_path,
     rnaplfold_requires_build,
     salmon_index_dir,
     transcriptome_cache_path,

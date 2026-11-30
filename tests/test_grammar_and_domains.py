@@ -11,6 +11,7 @@ from simverse.domains.rbp import simulate_rbp_occupancy_and_tracks
 from simverse.domains.stability import simulate_stability_and_kinetics
 from simverse.domains.translation import simulate_translation_and_ribosomes
 from simverse.engine.numba_kernels import solve_1d_rbp_occupancy
+from simverse.grammar import HUMAN_CSC, compute_codon_features
 from simverse.structure import StructureProvider, has_flanking_stem_loop
 from simverse.transcriptome import build_transcriptome_bundle, encode_rna
 
@@ -319,3 +320,94 @@ def test_dual_rbp_competition_and_editing_profiles(
     assert float(tx2_edits["CT"][0].max()) > 0.15
     assert float(tx2_edits["AG"][1].max()) < 0.02
     assert (tmp_path / "rbp_out" / "ground_truth" / "snps.txt").exists()
+
+
+def test_empirical_human_csc_and_mechanistic_m6a_switches(
+    tmp_path: Path, mini_reference_dir: Path
+) -> None:
+    # 1. Empirical human CSC directions match human NR-seq (Ile/Val/Ala/Asp > 0; Pro/Ser/His/Cys < 0)
+    for stab_codon in ("AUC", "GUG", "GCU", "GAU"):
+        assert HUMAN_CSC[stab_codon] > 0.05
+    for destab_codon in ("CAC", "CCC", "UCG", "UGU"):
+        assert HUMAN_CSC[destab_codon] < -0.08
+
+    f_opt, _ = compute_codon_features("AUCGUGGCUGAU" * 10)
+    f_non, _ = compute_codon_features("CACCCCUCGUGU" * 10)
+    assert f_opt["mean_codon_optimality"] > f_non["mean_codon_optimality"]
+
+    # 2. Mechanistic m6A stop_codon_preference, m6a_saturation, standardization, and diagnostics
+    bundle = build_transcriptome_bundle(
+        mini_reference_dir / "genome.fa",
+        mini_reference_dir / "genes.gtf",
+        include_premrna=False,
+    )
+    base_run_cfg = {
+        "seed": 7,
+        "modality": "nrseq",
+        "_simflow": {"project_root": tmp_path.as_posix()},
+        "reference": {
+            "fasta": (mini_reference_dir / "genome.fa").as_posix(),
+            "gtf": (mini_reference_dir / "genes.gtf").as_posix(),
+            "abundance_source": {
+                "mode": "table",
+                "quant_file": (mini_reference_dir / "quant.sf").as_posix(),
+                "min_tpm": 1.0,
+            },
+            "measured_kdeg_table": (mini_reference_dir / "measured_kdegs.csv").as_posix(),
+        },
+        "modules": {
+            "abundance": {"enabled": True, "simulate_premrna": False},
+            "kinetics": {"enabled": True, "kinetic_model": "simple"},
+            "diagnostics": {"enabled": True, "plots": True},
+        },
+        "regulatory_config": {
+            "schema_version": 2,
+            "domain": "stability",
+            "structure": {"mode": "none"},
+            "baseline": {
+                "mode": "mechanistic_m6a_codon",
+                "mechanistic_params": {
+                    "standardize_components": True,
+                    "m6a_sd_weight": 0.50,
+                    "codon_sd_weight": 0.30,
+                    "stop_codon_preference": {"enabled": False, "decay_length_nt": 400.0, "max_multiplier": 2.5},
+                    "m6a_saturation": {"enabled": False, "mode": "count_blend", "half_sat": 25.0, "blend_weight": 0.30},
+                },
+            },
+            "motifs": {"global_multiplier": 1.0, "definitions": {}},
+            "length_normalization": {"mode": "none"},
+            "noise": {"latent_sd": 0.5, "output_scale": "zscore"},
+        },
+    }
+    ab_df = build_abundance_table(bundle, base_run_cfg, seed=7)
+    sp = StructureProvider({"mode": "none"})
+    samples = [{"sample_id": "S1", "unit_id": "L1", "library_type": "labeled", "label_time_hr": "2.0", "active_labels": "s4U"}]
+
+    out_default = simulate_stability_and_kinetics(
+        bundle, ab_df, base_run_cfg, samples, sp, tmp_path / "mech_default"
+    )
+    comp_def = out_default["components_df"]
+    assert np.isclose(comp_def["m6a_or_junction_contribution"].std(ddof=0), 0.50, atol=1e-9)
+    assert np.isclose(comp_def["codon_contribution"].std(ddof=0), 0.30, atol=1e-9)
+    assert np.allclose(comp_def["weighted_active_drach"], comp_def["active_drach_count"])
+    assert (tmp_path / "mech_default" / "plots" / "stability_diagnostics.png").exists()
+
+    # Enable both stop_codon_preference and m6a_saturation switches
+    mparams = base_run_cfg["regulatory_config"]["baseline"]["mechanistic_params"]
+    mparams["stop_codon_preference"]["enabled"] = True
+    mparams["m6a_saturation"]["enabled"] = True
+    out_toggled = simulate_stability_and_kinetics(
+        bundle, ab_df, base_run_cfg, samples, sp, tmp_path / "mech_toggled"
+    )
+    comp_tog = out_toggled["components_df"]
+    has_active = comp_tog["active_drach_count"] > 0
+    assert np.all(comp_tog.loc[has_active, "weighted_active_drach"] > comp_tog.loc[has_active, "active_drach_count"])
+    assert np.isclose(comp_tog["simulated_log_kdeg"].std(ddof=0), 1.0, atol=1e-9)
+
+    # Also test density_cap mode for m6a_saturation
+    mparams["m6a_saturation"]["mode"] = "density_cap"
+    out_cap = simulate_stability_and_kinetics(
+        bundle, ab_df, base_run_cfg, samples, sp, tmp_path / "mech_cap"
+    )
+    assert np.isfinite(out_cap["components_df"]["simulated_log_kdeg"].to_numpy()).all()
+
