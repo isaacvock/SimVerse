@@ -22,7 +22,8 @@ modules:
   abundance:
     enabled: true
     simulate_premrna: true
-    replicate_dispersion: 0.02    # Negative-Binomial biological dispersion across replicates (0 = exact)
+    max_premrna_tpm_ratio: 0.15         # cap intronic .I TPM at <= 15% of gene mature TPM (0 when exonic is 0)
+    replicate_dispersion: 0.02          # Negative-Binomial biological dispersion across replicates (0 = exact)
 
   kinetics:
     enabled: true

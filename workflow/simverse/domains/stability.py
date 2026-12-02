@@ -16,6 +16,7 @@ from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
+from simverse.counterfactuals import compute_stability_counterfactuals
 from simverse.grammar import (
     CODON_FEATURES,
     compute_codon_features,
@@ -832,10 +833,32 @@ def simulate_stability_and_kinetics(
         gt_dir / "simulated_stabilities.csv",
     )
     write_table(kin_df, gt_dir / "kinetics.tsv.gz")
-    if site_rows:
-        write_table(pd.DataFrame(site_rows), gt_dir / "motif_sites.csv.gz")
-    if pair_rows:
-        write_table(pd.DataFrame(pair_rows), gt_dir / "cooperativity_pairs.csv.gz")
+    site_df_out = pd.DataFrame(site_rows) if site_rows else None
+    pair_df_out = pd.DataFrame(pair_rows) if pair_rows else None
+    if site_df_out is not None:
+        write_table(site_df_out, gt_dir / "motif_sites.csv.gz")
+    if pair_df_out is not None:
+        write_table(pair_df_out, gt_dir / "cooperativity_pairs.csv.gz")
+
+    cf_cfg = reg.get("counterfactuals") or {}
+    cf_meta: dict[str, Any] = {"enabled": False}
+    if domain == "stability" and coding_ids and bool(cf_cfg.get("enabled", True)):
+        cf_res = compute_stability_counterfactuals(
+            bundle=bundle,
+            config=config,
+            comp_df=comp_df,
+            site_df=site_df_out,
+            pair_df=pair_df_out,
+            structure_provider=structure_provider,
+            out_dir=out_dir,
+        )
+        cf_meta = {
+            "enabled": True,
+            "effect_definition": cf_res["effect_definition"],
+            "numba_accelerated": cf_res["numba_accelerated"],
+            "motif_ablation": cf_res["motif_ablation"],
+            "utr3_shuffle": cf_res["utr3_shuffle"],
+        }
 
     diag_cfg = (config.get("modules") or {}).get("diagnostics") or {}
     if bool(diag_cfg.get("enabled", True)) and bool(diag_cfg.get("plots", True)) and not features_df.empty:
@@ -852,6 +875,7 @@ def simulate_stability_and_kinetics(
                 "baseline_fit": fit_meta,
                 "length_normalization": l_meta,
                 "kinetic_model": k_model,
+                "counterfactuals": cf_meta,
                 "custom_hook": hook_meta,
                 "reconstruction_formula": (
                     "(baseline + utr_effect - length_correction - utr_center "

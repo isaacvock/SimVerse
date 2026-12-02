@@ -22,6 +22,7 @@ modules:
   abundance:
     enabled: true
     simulate_premrna: true
+    max_premrna_tpm_ratio: 0.15
     replicate_dispersion: 0.02
 
   library_prep:

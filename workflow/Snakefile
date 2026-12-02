@@ -49,6 +49,7 @@ WORKFLOW_ASSETS = [
     "simverse/structure.py",
     "simverse/abundance.py",
     "simverse/grammar.py",
+    "simverse/counterfactuals.py",
     "simverse/cli.py",
     "simverse/domains/__init__.py",
     "simverse/domains/stability.py",

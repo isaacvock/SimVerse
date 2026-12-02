@@ -411,3 +411,265 @@ def test_empirical_human_csc_and_mechanistic_m6a_switches(
     )
     assert np.isfinite(out_cap["components_df"]["simulated_log_kdeg"].to_numpy()).all()
 
+
+def test_premrna_zero_when_exonic_zero_and_tpm_ratio_cap(
+    tmp_path: Path, mini_reference_dir: Path
+) -> None:
+    import pandas as pd
+
+    bundle = build_transcriptome_bundle(
+        mini_reference_dir / "genome.fa",
+        mini_reference_dir / "genes.gtf",
+        include_premrna=True,
+    )
+    # Craft an empirical quant.sf where:
+    # - GENE1 mature isoforms fall below min_tpm=1.0 (0.2, 0.3), yet GENE1.I has huge TPM=800 -> must become 0!
+    # - GENE2 mature TX2_nmd has TPM=100, yet GENE2.I has overestimated TPM=500 -> must cap at 0.15 * TX2_nmd!
+    # - GENE4 mature TX4 has TPM=100, GENE4.I has modest TPM=5 (5%) -> must remain 5% of TX4!
+    q_path = tmp_path / "weird_introns.sf"
+    rows = [
+        ("TX1_short", 550, 0.2),
+        ("TX1_long", 800, 0.3),
+        ("GENE1.I", 1100, 800.0),
+        ("TX2_nmd", 600, 100.0),
+        ("GENE2.I", 1000, 500.0),
+        ("TX4", 600, 100.0),
+        ("GENE4.I", 900, 5.0),
+    ]
+    with q_path.open("w", encoding="utf-8") as handle:
+        handle.write("Name\tLength\tEffectiveLength\tTPM\tNumReads\n")
+        for name, ln, tpm in rows:
+            handle.write(f"{name}\t{ln}\t{ln - 100}\t{tpm}\t{tpm * 10}\n")
+
+    cfg = {
+        "_simflow": {"project_root": tmp_path.as_posix()},
+        "reference": {
+            "abundance_source": {
+                "mode": "table",
+                "quant_file": q_path.as_posix(),
+                "min_tpm": 1.0,
+            }
+        },
+        "modules": {
+            "abundance": {
+                "enabled": True,
+                "simulate_premrna": True,
+                "max_premrna_tpm_ratio": 0.15,
+            }
+        },
+    }
+    ab = build_abundance_table(bundle, cfg, seed=42).set_index("transcript_id")
+
+    # 1. Zero exonic -> strictly zero intronic TPM and read probability
+    assert ab.loc["TX1_short", "tpm"] == 0.0
+    assert ab.loc["TX1_long", "tpm"] == 0.0
+    assert ab.loc["GENE1.I", "tpm"] == 0.0
+    assert ab.loc["GENE1.I", "read_prob"] == 0.0
+
+    # 2. Overestimated GENE2.I is clamped to exact 0.15 * TX2_nmd
+    assert np.isclose(ab.loc["GENE2.I", "tpm"], 0.15 * ab.loc["TX2_nmd", "tpm"], rtol=1e-12)
+
+    # 3. Normal GENE4.I (5% < 15%) is preserved untouched in ratio
+    assert np.isclose(ab.loc["GENE4.I", "tpm"], 0.05 * ab.loc["TX4", "tpm"], rtol=1e-12)
+
+
+def test_counterfactual_motif_ablation_and_utr3_shuffle_mutant_minus_ref(
+    tmp_path: Path, mini_reference_dir: Path
+) -> None:
+    import pandas as pd
+
+    bundle = build_transcriptome_bundle(
+        mini_reference_dir / "genome.fa",
+        mini_reference_dir / "genes.gtf",
+        include_premrna=False,
+    )
+    cfg = {
+        "seed": 42,
+        "modality": "nrseq",
+        "_simflow": {"project_root": tmp_path.as_posix()},
+        "reference": {
+            "fasta": (mini_reference_dir / "genome.fa").as_posix(),
+            "gtf": (mini_reference_dir / "genes.gtf").as_posix(),
+            "abundance_source": {
+                "mode": "table",
+                "quant_file": (mini_reference_dir / "quant.sf").as_posix(),
+                "min_tpm": 1.0,
+            },
+        },
+        "modules": {
+            "abundance": {"enabled": True, "simulate_premrna": False},
+            "kinetics": {"enabled": True, "kinetic_model": "simple"},
+            "diagnostics": {"enabled": False},
+        },
+        "regulatory_config": {
+            "schema_version": 2,
+            "domain": "stability",
+            "structure": {"mode": "stem_loop_scanner", "stem_min_bp": 4},
+            "baseline": {
+                "mode": "mechanistic_m6a_codon",
+                "mechanistic_params": {
+                    "standardize_components": True,
+                    "m6a_sd_weight": 0.52,
+                    "codon_sd_weight": 0.32,
+                    "stop_codon_preference": {"enabled": True, "decay_length_nt": 400.0, "max_multiplier": 2.5},
+                    "m6a_saturation": {"enabled": True, "mode": "count_blend", "half_sat": 25.0, "blend_weight": 0.30},
+                },
+            },
+            "motifs": {
+                "global_multiplier": 1.0,
+                "definitions": {
+                    "PRE": {"pattern": "UGUA[AUC]AUA", "effect": 0.25, "region": "utr3"},
+                    "ARE_nonamer": {"pattern": "UUAUUUAUU", "effect": 0.30, "region": "utr3", "family": "ARE", "priority": 3},
+                    "ARE_heptamer": {"pattern": "UAUUUAU", "effect": 0.12, "region": "utr3", "family": "ARE", "priority": 2},
+                    "ARE_pentamer": {"pattern": "AUUUA", "effect": 0.05, "region": "utr3", "family": "ARE", "priority": 1},
+                    "polyC": {"pattern": "CCCUCC|CCUCCC", "effect": -0.22, "region": "utr3"},
+                    "CDE_hairpin": {"pattern": "UUC[CU][AG][CU]GAA", "effect": 0.35, "region": "utr3", "structure_gate": "stem_loop"},
+                },
+            },
+            "position_rule": {"enabled": True, "floor": 0.1, "decay_length_nt": 500.0},
+            "cooperativity": [{"motif_a": "PRE", "motif_b": "PRE", "max_separation_nt": 200, "bonus": 0.12}],
+            "saturation_cap": 0.80,
+            "length_normalization": {"mode": "utr", "knots": 5, "centering_population": "all"},
+            "noise": {"latent_sd": 0.5, "output_scale": "zscore"},
+            "counterfactuals": {
+                "enabled": True,
+                "motif_ablation": {"enabled": True, "n_scrambles": 40},
+                "utr3_shuffle": {"enabled": True, "n_shuffles": 100},
+            },
+        },
+    }
+    ab_df = build_abundance_table(bundle, cfg, seed=42)
+    sp = StructureProvider(cfg["regulatory_config"]["structure"])
+    samples = [{"sample_id": "S1", "unit_id": "L1", "library_type": "labeled", "label_time_hr": "2.0", "active_labels": "s4U"}]
+
+    out_numba = tmp_path / "cf_numba"
+    st_res = simulate_stability_and_kinetics(bundle, ab_df, cfg, samples, sp, out_numba)
+
+    # 0. Verify Python fallback path (forced via variable-width no-op motif) agrees identically on deterministic analytic KO & ref!
+    cfg_py = json.loads(json.dumps(cfg)) if "json" in dir() else {**cfg}
+    import copy
+    cfg_py = copy.deepcopy(cfg)
+    cfg_py["regulatory_config"]["motifs"]["definitions"]["noop_var"] = {
+        "pattern": "C{3,4}",
+        "effect": 0.0,
+        "region": "utr3",
+    }
+    cfg_py["regulatory_config"]["counterfactuals"]["utr3_shuffle"]["n_shuffles"] = 0
+    cfg_py["regulatory_config"]["counterfactuals"]["motif_ablation"]["n_scrambles"] = 0
+    out_py = tmp_path / "cf_py"
+    simulate_stability_and_kinetics(bundle, ab_df, cfg_py, samples, sp, out_py)
+    shuf_py0 = pd.read_csv(out_py / "ground_truth" / "utr3_shuffle_effects.csv.gz").set_index("transcript_id")
+
+    sites_df = pd.read_csv(out_numba / "ground_truth" / "motif_sites.csv.gz")
+    shuf_df = pd.read_csv(out_numba / "ground_truth" / "utr3_shuffle_effects.csv.gz").set_index("transcript_id")
+    np.testing.assert_allclose(
+        shuf_df["ref_noiseless_log_kdeg"].to_numpy(),
+        shuf_py0["ref_noiseless_log_kdeg"].to_numpy(),
+        atol=1e-13,
+    )
+
+    # 1. Standardized `mutant - reference` sign convention on motif ablations:
+    #    Ablating destabilizing motifs (PRE, ARE_nonamer, CDE_hairpin) lowers log_kdeg -> delta < 0!
+    tx1_sites = sites_df[sites_df["transcript_id"] == "TX1_long"]
+    for destab_m in ("PRE", "ARE_nonamer", "CDE_hairpin"):
+        sub = tx1_sites[tx1_sites["motif"] == destab_m]
+        assert len(sub) >= 1
+        assert np.all(sub["analytic_ko_delta_log_kdeg"] < -0.05)
+        assert np.all(sub["scramble_delta_log_kdeg_mean"] < -0.05)
+        np.testing.assert_allclose(
+            sub["analytic_ko_log_kdeg"] - sub["ref_noiseless_log_kdeg"],
+            sub["analytic_ko_delta_log_kdeg"],
+            atol=1e-12,
+        )
+        np.testing.assert_allclose(
+            sub["scramble_mean_log_kdeg"] - sub["ref_noiseless_log_kdeg"],
+            sub["scramble_delta_log_kdeg_mean"],
+            atol=1e-12,
+        )
+
+    # Stabilizing polyC motif ablation increases log_kdeg -> delta > 0!
+    polyc_sites = sites_df[sites_df["motif"] == "polyC"]
+    if len(polyc_sites) > 0:
+        assert np.all(polyc_sites["analytic_ko_delta_log_kdeg"] > 0.01)
+        assert np.all(polyc_sites["scramble_delta_log_kdeg_mean"] > 0.0)
+
+    # 2. 3'UTR shuffle expectations obey mutant - ref and exact additive decomposition
+    np.testing.assert_allclose(
+        shuf_df["shuffled_mean_log_kdeg"] - shuf_df["ref_noiseless_log_kdeg"],
+        shuf_df["delta_log_kdeg_mean"],
+        atol=1e-12,
+    )
+    np.testing.assert_allclose(
+        shuf_df["delta_utr_motif_mean"] + shuf_df["delta_utr3_m6a_mean"],
+        shuf_df["delta_log_kdeg_mean"],
+        atol=1e-12,
+    )
+    # TX1_long has a strong cluster of destabilizing 3'UTR motifs -> shuffling stabilizes it (negative delta)
+    assert shuf_df.loc["TX1_long", "delta_log_kdeg_mean"] < -0.25
+
+
+def test_cli_run_counterfactuals_standalone(
+    tmp_path: Path, mini_reference_dir: Path
+) -> None:
+    import json
+    import shutil
+    import pandas as pd
+    import yaml
+    from simverse.cli import main as cli_main
+
+    ws = tmp_path / "cli_cf_ws"
+    (ws / "config").mkdir(parents=True, exist_ok=True)
+    shutil.copytree(Path(__file__).resolve().parents[1] / "config" / "_catalog", ws / "config" / "_catalog")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "config" / "bin", ws / "config" / "bin")
+    shutil.copy2(Path(__file__).resolve().parents[1] / "config" / "config.yaml", ws / "config" / "config.yaml")
+    (ws / "workflow").mkdir(parents=True, exist_ok=True)
+    shutil.copytree(Path(__file__).resolve().parents[1] / "workflow" / "lib", ws / "workflow" / "lib")
+
+    import subprocess, sys
+    subprocess.run(
+        [
+            sys.executable,
+            str(ws / "config" / "bin" / "simflow.py"),
+            "init-run",
+            "--modality",
+            "nrseq",
+            "--recipe",
+            "slam_seq",
+            "--genome",
+            "mini",
+            "--run-name",
+            "cf_cli",
+        ],
+        cwd=ws,
+        check=True,
+    )
+    ref_file = ws / "config" / "references" / "mini.yaml"
+    ref_doc = yaml.safe_load(ref_file.read_text(encoding="utf-8"))
+    ref_doc["reference"]["fasta"] = (mini_reference_dir / "genome.fa").as_posix()
+    ref_doc["reference"]["gtf"] = (mini_reference_dir / "genes.gtf").as_posix()
+    ref_doc["reference"]["abundance_source"]["quant_file"] = (mini_reference_dir / "quant.sf").as_posix()
+    ref_file.write_text(yaml.safe_dump(ref_doc, sort_keys=False), encoding="utf-8")
+
+    # Disable counterfactuals during initial run-latent, then invoke run-counterfactuals standalone!
+    reg_file = ws / "config" / "regulatory" / "cf_cli.yaml"
+    reg_doc = yaml.safe_load(reg_file.read_text(encoding="utf-8"))
+    reg_doc["counterfactuals"]["enabled"] = False
+    reg_file.write_text(yaml.safe_dump(reg_doc, sort_keys=False), encoding="utf-8")
+
+    cfg_ptr = (ws / "config" / "config.yaml").as_posix()
+    assert cli_main(["run-latent", "--configfile", cfg_ptr]) == 0
+    gt_dir = ws / "results" / "cf_cli" / "ground_truth"
+    assert not (gt_dir / "utr3_shuffle_effects.csv.gz").exists()
+    st_before = (gt_dir / "simulated_stabilities.csv").read_text(encoding="utf-8")
+
+    assert cli_main(["run-counterfactuals", "--configfile", cfg_ptr, "--n-shuffles", "35", "--n-scrambles", "10"]) == 0
+    assert (gt_dir / "utr3_shuffle_effects.csv.gz").exists()
+    shuf = pd.read_csv(gt_dir / "utr3_shuffle_effects.csv.gz")
+    assert int(shuf["n_shuffles"].max()) == 35
+    # Verify original simulated_stabilities.csv is untouched
+    assert (gt_dir / "simulated_stabilities.csv").read_text(encoding="utf-8") == st_before
+    meta = json.loads((gt_dir / "stability_model_metadata.json").read_text(encoding="utf-8"))
+    assert meta["counterfactuals"]["enabled"] is True
+    assert meta["counterfactuals"]["utr3_shuffle"]["n_shuffles"] == 35
+
+

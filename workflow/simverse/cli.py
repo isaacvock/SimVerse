@@ -35,6 +35,7 @@ from snakeverse_bridge import export_downstream_manifests  # noqa: E402
 from validation import validate_resolved_config  # noqa: E402
 
 from simverse.abundance import build_abundance_table  # noqa: E402
+from simverse.counterfactuals import compute_stability_counterfactuals  # noqa: E402
 from simverse.domains.rbp import simulate_rbp_occupancy_and_tracks  # noqa: E402
 from simverse.domains.stability import simulate_stability_and_kinetics  # noqa: E402
 from simverse.domains.translation import simulate_translation_and_ribosomes  # noqa: E402
@@ -290,6 +291,71 @@ def cmd_export_handoff(args: argparse.Namespace) -> None:
     done_flag.write_text("ok\n", encoding="utf-8")
 
 
+def cmd_run_counterfactuals(args: argparse.Namespace) -> None:
+    cfg, _, res_dir = _load_validated(args.configfile)
+    reg = cfg.setdefault("regulatory_config", {})
+    if str(reg.get("domain", "none")) != "stability":
+        raise ValueError(
+            "run-counterfactuals requires regulatory domain 'stability', "
+            f"got '{reg.get('domain')}'"
+        )
+
+    gt_dir = res_dir / "ground_truth"
+    comp_path = gt_dir / "transcript_components.csv.gz"
+    if not comp_path.exists():
+        # Force counterfactuals enabled and execute full latent run
+        cf_block = reg.setdefault("counterfactuals", {})
+        cf_block["enabled"] = True
+        if args.n_shuffles is not None:
+            cf_block.setdefault("utr3_shuffle", {})["n_shuffles"] = int(args.n_shuffles)
+        if args.n_scrambles is not None:
+            cf_block.setdefault("motif_ablation", {})["n_scrambles"] = int(args.n_scrambles)
+        cmd_run_latent(
+            argparse.Namespace(configfile=args.configfile, quant_file=args.quant_file)
+        )
+        return
+
+    bundle = _ensure_transcriptome(cfg, res_dir)
+    acc_npz = (
+        resolve_ref_path(cfg, accessibility_cache_path(cfg, res_dir.as_posix()))
+        if needs_rnaplfold(cfg)
+        else None
+    )
+    struct_prov = StructureProvider(reg.get("structure"), accessibility_npz=acc_npz)
+
+    comp_df = pd.read_csv(comp_path)
+    sites_path = gt_dir / "motif_sites.csv.gz"
+    pairs_path = gt_dir / "cooperativity_pairs.csv.gz"
+    site_df = pd.read_csv(sites_path) if sites_path.exists() else None
+    pair_df = pd.read_csv(pairs_path) if pairs_path.exists() else None
+
+    cf_block = reg.setdefault("counterfactuals", {})
+    cf_block["enabled"] = True
+    cf_res = compute_stability_counterfactuals(
+        bundle=bundle,
+        config=cfg,
+        comp_df=comp_df,
+        site_df=site_df,
+        pair_df=pair_df,
+        structure_provider=struct_prov,
+        out_dir=res_dir,
+        override_n_shuffles=args.n_shuffles,
+        override_n_scrambles=args.n_scrambles,
+    )
+
+    meta_path = gt_dir / "stability_model_metadata.json"
+    if meta_path.exists():
+        meta_doc = json.loads(meta_path.read_text(encoding="utf-8"))
+        meta_doc["counterfactuals"] = {
+            "enabled": True,
+            "effect_definition": cf_res["effect_definition"],
+            "numba_accelerated": cf_res["numba_accelerated"],
+            "motif_ablation": cf_res["motif_ablation"],
+            "utr3_shuffle": cf_res["utr3_shuffle"],
+        }
+        meta_path.write_text(json.dumps(meta_doc, indent=2) + "\n", encoding="utf-8")
+
+
 def run_pipeline_inprocess(configfile: str | Path) -> Path:
     """Convenience Python runner executing Tier 1 -> Tier 2 -> Tier 3 according to simulation_tier."""
     ns = argparse.Namespace(
@@ -347,6 +413,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_ho = sub.add_parser("export-handoff")
     p_ho.add_argument("--configfile", default="config/config.yaml")
     p_ho.set_defaults(func=cmd_export_handoff)
+
+    p_cf = sub.add_parser("run-counterfactuals")
+    p_cf.add_argument("--configfile", default="config/config.yaml")
+    p_cf.add_argument("--quant-file", default="")
+    p_cf.add_argument("--n-shuffles", type=int, default=None)
+    p_cf.add_argument("--n-scrambles", type=int, default=None)
+    p_cf.set_defaults(func=cmd_run_counterfactuals)
 
     return parser
 

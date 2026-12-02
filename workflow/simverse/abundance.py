@@ -66,10 +66,18 @@ def build_abundance_table(
 
     ab_mod = (config.get("modules") or {}).get("abundance") or {}
     simulate_premrna = bool(ab_mod.get("simulate_premrna", True))
+    raw_tpm_ratio = ab_mod.get("max_premrna_tpm_ratio", 0.15)
+    max_premrna_tpm_ratio = (
+        float(raw_tpm_ratio) if raw_tpm_ratio is not None else None
+    )
     root = Path((config.get("_simflow") or {}).get("project_root", ".")).resolve()
 
     mature_ids = sorted(bundle.mature_ids())
     premrna_ids = sorted(bundle.premrna_ids())
+    mature_by_gene: dict[str, list[str]] = {}
+    for tid in mature_ids:
+        mature_by_gene.setdefault(bundle.transcripts[tid].gene_id, []).append(tid)
+
     rng = np.random.default_rng(seed + 17)
 
     if mode == "uniform_test":
@@ -78,17 +86,19 @@ def build_abundance_table(
         mature_tpm_map = dict(
             zip(mature_ids, (raw_weights / raw_weights.sum()) * 1_000_000.0)
         )
-        premrna_tpm_map: dict[str, float] = {}
+        raw_premrna_tpm_map: dict[str, float] = {}
         if simulate_premrna:
             for pid in premrna_ids:
                 gid = bundle.transcripts[pid].gene_id
                 gene_mat_sum = sum(
-                    mature_tpm_map[tid]
-                    for tid in mature_ids
-                    if bundle.transcripts[tid].gene_id == gid
+                    mature_tpm_map[tid] for tid in mature_by_gene.get(gid, ())
                 )
                 # Empirical-like 3%..12% pre-mRNA to mature mRNA molecule ratio
-                premrna_tpm_map[pid] = gene_mat_sum * float(rng.uniform(0.03, 0.12))
+                raw_premrna_tpm_map[pid] = (
+                    gene_mat_sum * float(rng.uniform(0.03, 0.12))
+                    if gene_mat_sum > 0.0
+                    else 0.0
+                )
     else:
         qpath_raw = override_quant_path or ab_src.get("quant_file")
         if not qpath_raw:
@@ -115,7 +125,7 @@ def build_abundance_table(
                 "check transcript_id conventions between GTF and abundance table."
             )
 
-        premrna_tpm_map = {}
+        raw_premrna_tpm_map = {}
         if simulate_premrna:
             has_explicit_intron_col = "intron_tpm" in emp_df.columns
             intron_col_map = (
@@ -126,24 +136,40 @@ def build_abundance_table(
             for pid in premrna_ids:
                 gid = bundle.transcripts[pid].gene_id
                 if pid in emp_lookup:
-                    # Direct .I pre-mRNA row from modified Salmon quant (NRsim style)
-                    premrna_tpm_map[pid] = float(emp_lookup[pid])
+                    # Direct .I pre-mRNA row from Salmon quant
+                    raw_premrna_tpm_map[pid] = float(emp_lookup[pid])
                 elif has_explicit_intron_col:
-                    premrna_tpm_map[pid] = float(
+                    raw_premrna_tpm_map[pid] = float(
                         sum(
                             intron_col_map.get(tid, 0.0)
-                            for tid in mature_ids
-                            if bundle.transcripts[tid].gene_id == gid
+                            for tid in mature_by_gene.get(gid, ())
                         )
                     )
                 else:
                     # Standard isoform-only quant.sf supplied: assign modest empirical-scale nascent fraction (5%)
                     gene_mat = sum(
-                        mature_tpm_map[tid]
-                        for tid in mature_ids
-                        if bundle.transcripts[tid].gene_id == gid
+                        mature_tpm_map[tid] for tid in mature_by_gene.get(gid, ())
                     )
-                    premrna_tpm_map[pid] = 0.05 * gene_mat if gene_mat > 0 else 0.0
+                    raw_premrna_tpm_map[pid] = 0.05 * gene_mat if gene_mat > 0.0 else 0.0
+
+    # Enforce per-gene intronic guardrails:
+    # 1. Zero exonic mature expression -> strictly zero pre-mRNA expression.
+    # 2. Cap pre-mRNA per-base coverage (TPM) at max_premrna_tpm_ratio * gene_mature_tpm.
+    premrna_tpm_map: dict[str, float] = {}
+    if simulate_premrna:
+        for pid in premrna_ids:
+            pre_rec = bundle.transcripts[pid]
+            gid = pre_rec.gene_id
+            gene_tids = mature_by_gene.get(gid, [])
+            gene_mat_tpm = sum(mature_tpm_map[tid] for tid in gene_tids)
+            if gene_mat_tpm <= 0.0:
+                premrna_tpm_map[pid] = 0.0
+                continue
+
+            clamped = max(0.0, float(raw_premrna_tpm_map.get(pid, 0.0)))
+            if max_premrna_tpm_ratio is not None:
+                clamped = min(clamped, max_premrna_tpm_ratio * gene_mat_tpm)
+            premrna_tpm_map[pid] = clamped
 
     rows: list[dict[str, Any]] = []
     all_ids = mature_ids + (premrna_ids if simulate_premrna else [])

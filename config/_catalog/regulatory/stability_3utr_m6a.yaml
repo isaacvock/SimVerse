@@ -87,4 +87,15 @@ physical_rate_mapping:
   min_kdeg: 0.015
   max_kdeg: 4.00
 
+counterfactuals:
+  # Exact `mutant - reference` counterfactual expectations for ML model evaluation.
+  enabled: true
+  seed_offset: 1000
+  motif_ablation:
+    enabled: true
+    n_scrambles: 20               # random_different base replacements per motif instance (0 = analytic knockout only)
+  utr3_shuffle:
+    enabled: true
+    n_shuffles: 100               # mononucleotide permutations per transcript 3'UTR
+
 custom_hook: ""                 # optional path/to/hook.py:transform_stability

@@ -162,6 +162,11 @@ def validate_resolved_config(
         if not ab_src.get("fastq_1"):
             errors.append("reference.abundance_source.fastq_1 is required when mode is 'fastq'")
 
+    ab_mod = _module(config, "abundance")
+    if ab_mod.get("max_premrna_tpm_ratio") is not None:
+        if float(ab_mod["max_premrna_tpm_ratio"]) < 0.0:
+            errors.append("modules.abundance.max_premrna_tpm_ratio must be >= 0 (or null)")
+
     # Validate domain-specific regulatory settings
     if domain == "stability":
         base_cfg = reg.get("baseline") or {}
@@ -207,6 +212,14 @@ def validate_resolved_config(
         lnorm = str((reg.get("length_normalization") or {}).get("mode", "utr"))
         if lnorm not in {"none", "utr", "target"}:
             errors.append("stability length_normalization.mode must be none, utr, or target")
+        cf_cfg = reg.get("counterfactuals") or {}
+        if isinstance(cf_cfg, dict):
+            mab = cf_cfg.get("motif_ablation") or {}
+            if isinstance(mab, dict) and int(mab.get("n_scrambles", 20)) < 0:
+                errors.append("stability counterfactuals.motif_ablation.n_scrambles must be >= 0")
+            ush = cf_cfg.get("utr3_shuffle") or {}
+            if isinstance(ush, dict) and int(ush.get("n_shuffles", 100)) < 0:
+                errors.append("stability counterfactuals.utr3_shuffle.n_shuffles must be >= 0")
 
     if domain == "rbp_binding":
         factors = reg.get("factors") or {}
