@@ -28,10 +28,10 @@ rule run_latent_biology:
         state=LATENT_CACHE,
         meta=METADATA_JSON,
         abund=f"{RESULTS_DIR}/ground_truth/abundances.tsv.gz",
-    threads: rule_res("latent_biology", "threads", 2)
+    threads: rule_res("latent_biology", "threads", 8)
     resources:
-        mem_mb=rule_res("latent_biology", "mem_mb", 8192),
-        runtime_min=rule_res("latent_biology", "runtime_min", 30),
+        mem_mb=rule_res("latent_biology", "mem_mb", 64000),
+        runtime_min=rule_res("latent_biology", "runtime_min", 240),
     log:
         f"{RESULTS_DIR}/logs/run_latent_biology.log",
     conda:

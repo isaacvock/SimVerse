@@ -7,8 +7,8 @@ rule run_counts_and_tracks:
         gene_counts=f"{RESULTS_DIR}/counts/gene_counts.tsv.gz",
     threads: rule_res("counts_and_tracks", "threads", 2)
     resources:
-        mem_mb=rule_res("counts_and_tracks", "mem_mb", 8192),
-        runtime_min=rule_res("counts_and_tracks", "runtime_min", 30),
+        mem_mb=rule_res("counts_and_tracks", "mem_mb", 64000),
+        runtime_min=rule_res("counts_and_tracks", "runtime_min", 240),
     log:
         f"{RESULTS_DIR}/logs/run_counts_and_tracks.log",
     conda:

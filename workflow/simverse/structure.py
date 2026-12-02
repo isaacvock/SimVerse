@@ -169,7 +169,7 @@ def build_rnaplfold_cache(
     span: int = 80,
     kmer: int = 6,
     fold_introns: bool = False,
-    threads: int = 4,
+    threads: int = 8,
 ) -> Path:
     """Compute and cache ViennaRNA RNAplfold unpaired probabilities (.npz).
 

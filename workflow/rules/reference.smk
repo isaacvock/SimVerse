@@ -14,8 +14,8 @@ if TX_CACHE_NEEDS_BUILD or SALMON_ACTIVE:
             salmon_fa=SALMON_FASTA if SALMON_ACTIVE else [],
         threads: rule_res("build_transcriptome", "threads", 2)
         resources:
-            mem_mb=rule_res("build_transcriptome", "mem_mb", 4096),
-            runtime_min=rule_res("build_transcriptome", "runtime_min", 30),
+            mem_mb=rule_res("build_transcriptome", "mem_mb", 64000),
+            runtime_min=rule_res("build_transcriptome", "runtime_min", 240),
         log:
             f"{RESULTS_DIR}/logs/build_transcriptome_cache.log",
         conda:
@@ -44,10 +44,10 @@ if SALMON_ACTIVE:
             fasta=SALMON_FASTA,
         output:
             idx=directory(SALMON_IDX),
-        threads: rule_res("salmon", "threads", 8)
+        threads: rule_res("salmon", "threads", 20)
         resources:
-            mem_mb=rule_res("salmon", "mem_mb", 16384),
-            runtime_min=rule_res("salmon", "runtime_min", 180),
+            mem_mb=rule_res("salmon", "mem_mb", 64000),
+            runtime_min=rule_res("salmon", "runtime_min", 240),
         log:
             f"{RESULTS_DIR}/logs/salmon_index_empirical.log",
         conda:
@@ -73,10 +73,10 @@ if SALMON_ACTIVE:
             r2=([EMP_R2] if EMP_R2 else []),
         output:
             quant=SALMON_QUANT_SF,
-        threads: rule_res("salmon", "threads", 8)
+        threads: rule_res("salmon", "threads", 20)
         resources:
-            mem_mb=rule_res("salmon", "mem_mb", 16384),
-            runtime_min=rule_res("salmon", "runtime_min", 180),
+            mem_mb=rule_res("salmon", "mem_mb", 64000),
+            runtime_min=rule_res("salmon", "runtime_min", 240),
         log:
             f"{RESULTS_DIR}/logs/salmon_quant_empirical.log",
         conda:
@@ -106,8 +106,8 @@ if rnaplfold_requires_build(config, RESULTS_DIR):
             npz=ACC_CACHE,
         threads: rule_res("build_rnaplfold", "threads", 8)
         resources:
-            mem_mb=rule_res("build_rnaplfold", "mem_mb", 8192),
-            runtime_min=rule_res("build_rnaplfold", "runtime_min", 120),
+            mem_mb=rule_res("build_rnaplfold", "mem_mb", 64000),
+            runtime_min=rule_res("build_rnaplfold", "runtime_min", 240),
         log:
             f"{RESULTS_DIR}/logs/build_rnaplfold_cache.log",
         conda:

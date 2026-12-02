@@ -392,7 +392,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_pl = sub.add_parser("build-rnaplfold")
     p_pl.add_argument("--configfile", default="config/config.yaml")
-    p_pl.add_argument("--threads", type=int, default=4)
+    p_pl.add_argument("--threads", type=int, default=8)
     p_pl.set_defaults(func=cmd_build_rnaplfold)
 
     p_lat = sub.add_parser("run-latent")

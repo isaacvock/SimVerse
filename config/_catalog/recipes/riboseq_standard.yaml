@@ -63,9 +63,10 @@ modules:
     assay: rnaseq
 
 resources:
-  build_transcriptome: {threads: 2, mem_mb: 4096, runtime_min: 30}
-  build_rnaplfold: {threads: 8, mem_mb: 8192, runtime_min: 120}
-  salmon: {threads: 8, mem_mb: 16384, runtime_min: 180}
-  latent_biology: {threads: 2, mem_mb: 8192, runtime_min: 30}
-  counts_and_tracks: {threads: 2, mem_mb: 8192, runtime_min: 30}
-  simulate_fastq: {threads: 8, mem_mb: 8192, runtime_min: 120}
+  build_transcriptome: {threads: 2, mem_mb: 64000, runtime_min: 240}
+  build_rnaplfold: {threads: 8, mem_mb: 64000, runtime_min: 240}
+  salmon: {threads: 20, mem_mb: 64000, runtime_min: 240}
+  latent_biology: {threads: 8, mem_mb: 64000, runtime_min: 240}
+  counts_and_tracks: {threads: 2, mem_mb: 64000, runtime_min: 240}
+  simulate_fastq: {threads: 8, mem_mb: 64000, runtime_min: 240}
+  export_handoff: {threads: 2, mem_mb: 8000, runtime_min: 240}

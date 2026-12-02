@@ -14,10 +14,10 @@ if POOLS:
                 r2=f"{RESULTS_DIR}/fastq/pools/{{pool}}_R2.fastq.gz",
             wildcard_constraints:
                 pool="|".join(sorted(POOLS.keys())),
-            threads: rule_res("simulate_fastq", "threads", 4)
+            threads: rule_res("simulate_fastq", "threads", 8)
             resources:
-                mem_mb=rule_res("simulate_fastq", "mem_mb", 8192),
-                runtime_min=rule_res("simulate_fastq", "runtime_min", 120),
+                mem_mb=rule_res("simulate_fastq", "mem_mb", 64000),
+                runtime_min=rule_res("simulate_fastq", "runtime_min", 240),
             log:
                 f"{RESULTS_DIR}/logs/simulate_fastq_pool_{{pool}}.log",
             conda:
@@ -43,10 +43,10 @@ if POOLS:
                 r1=f"{RESULTS_DIR}/fastq/pools/{{pool}}.fastq.gz",
             wildcard_constraints:
                 pool="|".join(sorted(POOLS.keys())),
-            threads: rule_res("simulate_fastq", "threads", 4)
+            threads: rule_res("simulate_fastq", "threads", 8)
             resources:
-                mem_mb=rule_res("simulate_fastq", "mem_mb", 8192),
-                runtime_min=rule_res("simulate_fastq", "runtime_min", 120),
+                mem_mb=rule_res("simulate_fastq", "mem_mb", 64000),
+                runtime_min=rule_res("simulate_fastq", "runtime_min", 240),
             log:
                 f"{RESULTS_DIR}/logs/simulate_fastq_pool_{{pool}}.log",
             conda:
@@ -75,10 +75,10 @@ if SOLO_UNITS:
                 r2=f"{RESULTS_DIR}/fastq/samples/{{unit}}_R2.fastq.gz",
             wildcard_constraints:
                 unit="|".join(sorted(SOLO_UNITS)),
-            threads: rule_res("simulate_fastq", "threads", 4)
+            threads: rule_res("simulate_fastq", "threads", 8)
             resources:
-                mem_mb=rule_res("simulate_fastq", "mem_mb", 8192),
-                runtime_min=rule_res("simulate_fastq", "runtime_min", 120),
+                mem_mb=rule_res("simulate_fastq", "mem_mb", 64000),
+                runtime_min=rule_res("simulate_fastq", "runtime_min", 240),
             log:
                 f"{RESULTS_DIR}/logs/simulate_fastq_unit_{{unit}}.log",
             conda:
@@ -104,10 +104,10 @@ if SOLO_UNITS:
                 r1=f"{RESULTS_DIR}/fastq/samples/{{unit}}.fastq.gz",
             wildcard_constraints:
                 unit="|".join(sorted(SOLO_UNITS)),
-            threads: rule_res("simulate_fastq", "threads", 4)
+            threads: rule_res("simulate_fastq", "threads", 8)
             resources:
-                mem_mb=rule_res("simulate_fastq", "mem_mb", 8192),
-                runtime_min=rule_res("simulate_fastq", "runtime_min", 120),
+                mem_mb=rule_res("simulate_fastq", "mem_mb", 64000),
+                runtime_min=rule_res("simulate_fastq", "runtime_min", 240),
             log:
                 f"{RESULTS_DIR}/logs/simulate_fastq_unit_{{unit}}.log",
             conda:
@@ -129,10 +129,10 @@ rule export_snakeverse_handoff:
         fastqs=all_fastq_targets(config, SAMPLES, RESULTS_DIR),
     output:
         done=f"{RESULTS_DIR}/snakeverse/.handoff.done",
-    threads: 1
+    threads: rule_res("export_handoff", "threads", 2)
     resources:
-        mem_mb=1024,
-        runtime_min=10,
+        mem_mb=rule_res("export_handoff", "mem_mb", 8000),
+        runtime_min=rule_res("export_handoff", "runtime_min", 240),
     log:
         f"{RESULTS_DIR}/logs/export_snakeverse_handoff.log",
     conda:
