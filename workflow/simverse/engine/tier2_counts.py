@@ -104,6 +104,7 @@ def simulate_tier2_counts_and_tracks(
             primary_lbl = next(iter(labels_cfg.keys()))
             l_cfg = labels_cfg[primary_lbl]
             p_new = float(l_cfg.get("p_new_mean", 0.055))
+            conc = float(l_cfg.get("p_new_concentration") or 0.0)
             p_old = float(l_cfg.get("p_old", 0.0015))
             mut_col = str(l_cfg.get("mut_type", "TC"))
             ref_nt = "T" if mut_col == "TC" else "G"
@@ -123,7 +124,13 @@ def simulate_tier2_counts_and_tracks(
 
                 conv_counts: Counter[int] = Counter()
                 if n_new_reads > 0:
-                    new_muts = rng.binomial(n_mut_opp, p_new, size=n_new_reads)
+                    if conc > 0:
+                        a_b = max(p_new * conc, 1e-3)
+                        b_b = max((1.0 - p_new) * conc, 1e-3)
+                        p_mols = rng.beta(a_b, b_b, size=n_new_reads)
+                        new_muts = rng.binomial(n_mut_opp, p_mols)
+                    else:
+                        new_muts = rng.binomial(n_mut_opp, p_new, size=n_new_reads)
                     conv_counts.update(int(x) for x in new_muts)
                 if n_old_reads > 0:
                     old_muts = rng.binomial(n_mut_opp, p_old, size=n_old_reads)

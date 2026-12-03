@@ -199,11 +199,12 @@ def _generate_reads_for_unit(
     bc_err = float(pcr_prof.get("barcode_error_rate", 0.0005))
     pcr_base_err = float(pcr_prof.get("pcr_base_error_rate", 0.0001))
 
-    if pcr_enabled and str(pcr_prof.get("amplification_model", "negative_binomial")) != "none" and mean_fam > 1.05:
-        est_molecules = max(50, int(round(target_reads / mean_fam * 1.45)) + 30)
-    else:
+    if not (
+        pcr_enabled
+        and str(pcr_prof.get("amplification_model", "negative_binomial")) != "none"
+        and mean_fam > 1.05
+    ):
         pcr_enabled = False
-        est_molecules = int(round(target_reads * 1.08)) + 20
 
     # Phred parameters
     q_mode_const = str(seq_prof.get("quality_model", "markov_novaseq")) == "constant"
@@ -280,9 +281,19 @@ def _generate_reads_for_unit(
     else:
         mol_probs = sample_replicate_read_probs(base_probs, rep_disp, rng)
 
-    n_rrna_mols = int(round(est_molecules * rrna_frac)) if rrna_frac > 0 else 0
-    n_tx_mols = max(0, est_molecules - n_rrna_mols)
-    mol_counts_per_tx = rng.multinomial(n_tx_mols, mol_probs)
+    valid_tx_mask = np.ones(len(tids), dtype=bool)
+    for i, tid in enumerate(tids):
+        rec = bundle.transcripts.get(tid)
+        if rec is None or rec.length < 20:
+            valid_tx_mask[i] = False
+        elif is_rpf:
+            ps_w = latent_state["psite_weights_by_tx"].get(tid)
+            if ps_w is None or ps_w.sum() <= 0:
+                valid_tx_mask[i] = False
+    mol_probs = np.where(valid_tx_mask, mol_probs, 0.0)
+    prob_sum = float(mol_probs.sum())
+    if prob_sum > 0:
+        mol_probs = mol_probs / prob_sum
 
     # Fragmentation parameters
     ins_mean = float(frag_prof.get("insert_mean", 220.0))
@@ -321,12 +332,10 @@ def _generate_reads_for_unit(
     def emit_molecule_family(
         mol_dna_str: str,
         header_tag: str,
-    ) -> bool:
+    ) -> int:
         nonlocal read_counter, unique_molecules_emitted
         if len(mol_dna_str) < 15:
-            return True
-        if read_counter >= target_reads:
-            return False
+            return 0
 
         unique_molecules_emitted += 1
         u1_orig = _sample_umi_strings(u1_pat, 1, rng)[0] if u1_pat else ""
@@ -346,8 +355,6 @@ def _generate_reads_for_unit(
             clones = 1
 
         for clone_idx in range(clones):
-            if read_counter >= target_reads:
-                return False
             cur_mol = mol_dna_str
             cur_u1 = u1_orig
             cur_u2 = u2_orig
@@ -407,178 +414,218 @@ def _generate_reads_for_unit(
                         "ascii"
                     )
                 )
-        return read_counter < target_reads
+        return clones
 
     # 1. Contaminant rRNA reads (if Ribo-seq rpf)
-    if n_rrna_mols > 0:
-        for _ in range(n_rrna_mols):
-            start = int(rng.integers(0, len(SYNTHETIC_RRNA_CONTAMINANT) - 32))
-            ln = int(rng.integers(27, 34))
-            if not emit_molecule_family(
-                SYNTHETIC_RRNA_CONTAMINANT[start : start + ln], "rRNA_contaminant"
-            ):
-                break
-
-    # 2. Transcriptome & Pre-mRNA molecules (visit transcripts in randomized order so PCR truncation never biases alphabet)
-    tx_order = rng.permutation(len(tids))
-    for i_tx in tx_order:
-        if read_counter >= target_reads:
-            break
-        m_cnt = int(mol_counts_per_tx[i_tx])
-        if m_cnt <= 0:
-            continue
-
-        tid = tids[i_tx]
-        rec = bundle.transcripts[tid]
-        tx_len = rec.length
-        if tx_len < 20:
-            continue
-
-        base_dna_bytes = np.frombuffer(rec.dna_sequence.encode("ascii"), dtype=np.uint8)
-        tx_vars = bundle.tx_variants.get(tid, [])
-
-        # Pre-fetch modality per-transcript structures
-        if is_rpf:
-            ps_w = latent_state["psite_weights_by_tx"].get(tid)
-            if ps_w is None or ps_w.sum() <= 0:
-                continue
-            ps_prob = ps_w / ps_w.sum()
-            chosen_psites = rng.choice(tx_len, size=m_cnt, p=ps_prob)
-            d5_draws = rng.choice(off5_vals, size=m_cnt, p=off5_p)
-            d3_draws = rng.choice(off3_vals, size=m_cnt, p=off3_p)
-        elif modality == "eclip":
-            clip_cfg = (config.get("modules") or {}).get("clip_physics") or {}
-            p_trunc = float(clip_cfg.get("rt_truncation_prob", 0.80))
-            p_del = float(clip_cfg.get("readthrough_deletion_prob", 0.04))
-            rt_mut_type = str(clip_cfg.get("readthrough_mut_type", "none"))
-            rt_mut_prob = float(clip_cfg.get("readthrough_mut_prob", 0.0))
-            ltype = row.get("library_type", "ip")
-            sig_f = (
-                float(clip_cfg.get("ip_signal_fraction", 0.72))
-                if ltype == "ip"
-                else (
-                    float(clip_cfg.get("sminput_signal_leakage", 0.03))
-                    if ltype == "sm_input"
-                    else 0.0
+    n_rrna_target = min(target_reads, int(round(target_reads * rrna_frac))) if rrna_frac > 0 else 0
+    if n_rrna_target > 0:
+        while len(r1_records) < n_rrna_target:
+            deficit_rrna = n_rrna_target - len(r1_records)
+            n_rrna_batch = (
+                max(1, int(np.ceil(deficit_rrna / max(mean_fam, 1.0))))
+                if pcr_enabled
+                else deficit_rrna
+            )
+            for _ in range(n_rrna_batch):
+                start = int(rng.integers(0, len(SYNTHETIC_RRNA_CONTAMINANT) - 32))
+                ln = int(rng.integers(27, 34))
+                emit_molecule_family(
+                    SYNTHETIC_RRNA_CONTAMINANT[start : start + ln], "rRNA_contaminant"
                 )
-            )
-            ip_w, bg_w = latent_state["clip_profiles_by_tx"].get(
-                tid, (np.ones(tx_len), np.ones(tx_len))
-            )
-            xl_mix = sig_f * ip_w + (1.0 - sig_f) * bg_w
-            xl_prob = xl_mix / xl_mix.sum() if xl_mix.sum() > 0 else np.full(tx_len, 1.0 / tx_len)
-            chosen_xls = rng.choice(tx_len, size=m_cnt, p=xl_prob)
+        if len(r1_records) > n_rrna_target:
+            perm_r = rng.permutation(len(r1_records))[:n_rrna_target]
+            r1_records = [r1_records[i] for i in perm_r]
+            if paired:
+                r2_records = [r2_records[i] for i in perm_r]
 
-        for m_i in range(m_cnt):
-            if read_counter >= target_reads:
-                break
+    # Pre-fetch eCLIP physics constants if needed
+    clip_cfg = (config.get("modules") or {}).get("clip_physics") or {}
+    p_trunc = float(clip_cfg.get("rt_truncation_prob", 0.80))
+    p_del = float(clip_cfg.get("readthrough_deletion_prob", 0.04))
+    rt_mut_type = str(clip_cfg.get("readthrough_mut_type", "none"))
+    rt_mut_prob = float(clip_cfg.get("readthrough_mut_prob", 0.0))
+    ltype_clip = row.get("library_type", "ip")
+    sig_f_clip = (
+        float(clip_cfg.get("ip_signal_fraction", 0.72))
+        if ltype_clip == "ip"
+        else (
+            float(clip_cfg.get("sminput_signal_leakage", 0.03))
+            if ltype_clip == "sm_input"
+            else 0.0
+        )
+    )
 
-            # Fragment selection
+    # 2. Transcriptome & Pre-mRNA molecules: draw exact deficit batches across all transcripts
+    #    without mid-pass truncation so no transcript is ever artificially dropped out.
+    stalled_passes = 0
+    while len(r1_records) < target_reads and prob_sum > 0:
+        prev_len = len(r1_records)
+        deficit_reads = target_reads - prev_len
+        n_batch_mols = (
+            max(1, int(np.ceil(deficit_reads / max(mean_fam, 1.0))))
+            if pcr_enabled
+            else deficit_reads
+        )
+        mol_counts_per_tx = rng.multinomial(n_batch_mols, mol_probs)
+        active_tx = np.flatnonzero(mol_counts_per_tx)
+        if len(active_tx) > 1:
+            active_tx = rng.permutation(active_tx)
+
+        for i_tx_np in active_tx:
+            i_tx = int(i_tx_np)
+            m_cnt = int(mol_counts_per_tx[i_tx])
+            tid = tids[i_tx]
+            rec = bundle.transcripts[tid]
+            tx_len = rec.length
+
+            base_dna_bytes = np.frombuffer(rec.dna_sequence.encode("ascii"), dtype=np.uint8)
+            tx_vars = bundle.tx_variants.get(tid, [])
+
+            # Pre-fetch modality per-transcript structures
             if is_rpf:
-                ps = int(chosen_psites[m_i])
-                f_start = max(0, ps - int(d5_draws[m_i]))
-                f_end = min(tx_len, ps + int(d3_draws[m_i]))
-                if f_end - f_start < 18:
-                    continue
-                tag = f"{tid}:psite={ps}:{f_start}-{f_end}"
-                mol_bytes = base_dna_bytes[f_start:f_end].copy()
+                ps_w = latent_state["psite_weights_by_tx"][tid]
+                ps_prob = ps_w / ps_w.sum()
+                chosen_psites = rng.choice(tx_len, size=m_cnt, p=ps_prob)
+                d5_draws = rng.choice(off5_vals, size=m_cnt, p=off5_p)
+                d3_draws = rng.choice(off3_vals, size=m_cnt, p=off3_p)
             elif modality == "eclip":
-                xl_pos = int(chosen_xls[m_i])
-                ins_l = int(np.clip(rng.normal(clip_mean, clip_sd), clip_min, clip_max))
-                f_end = min(tx_len, xl_pos + ins_l)
-                is_trunc = rng.random() < p_trunc
-                if is_trunc:
-                    # RT stops 1 nt downstream of crosslink -> sense 5' starts at xl_pos + 1
-                    f_start = min(xl_pos + 1, f_end)
-                    truncated_clip_molecules += 1
-                else:
-                    # Read-through upstream of xl_pos
-                    up_ext = int(rng.integers(8, 35))
-                    f_start = max(0, xl_pos - up_ext)
-                if f_end - f_start < 18:
-                    f_end = min(tx_len, f_start + 25)
-                if f_end - f_start < 16:
-                    continue
-                mol_bytes = base_dna_bytes[f_start:f_end].copy()
-                # Read-through scar (PAR-CLIP T->C or micro-deletion)
-                rel_xl = xl_pos - f_start
-                if not is_trunc and 0 <= rel_xl < len(mol_bytes):
-                    if rt_mut_type == "TC" and mol_bytes[rel_xl] == ord("T") and rng.random() < rt_mut_prob:
-                        mol_bytes[rel_xl] = ord("C")
-                    elif rt_mut_type == "GA" and mol_bytes[rel_xl] == ord("G") and rng.random() < rt_mut_prob:
-                        mol_bytes[rel_xl] = ord("A")
-                    elif p_del > 0 and rng.random() < p_del and len(mol_bytes) > 20:
-                        mol_bytes = np.delete(mol_bytes, rel_xl)
-                tag = f"{tid}:xl={xl_pos}:trunc={int(is_trunc)}:{f_start}-{f_end}"
-            else:
-                ins_l = int(np.clip(rng.normal(ins_mean, ins_sd), ins_min, min(ins_max, tx_len)))
-                max_s = max(0, tx_len - ins_l)
-                f_start = int(rng.integers(0, max_s + 1))
-                f_end = min(tx_len, f_start + ins_l)
-                mol_bytes = base_dna_bytes[f_start:f_end].copy()
-                tag = f"{tid}:{f_start}-{f_end}"
+                ip_w, bg_w = latent_state["clip_profiles_by_tx"].get(
+                    tid, (np.ones(tx_len), np.ones(tx_len))
+                )
+                xl_mix = sig_f_clip * ip_w + (1.0 - sig_f_clip) * bg_w
+                xl_prob = (
+                    xl_mix / xl_mix.sum()
+                    if xl_mix.sum() > 0
+                    else np.full(tx_len, 1.0 / tx_len)
+                )
+                chosen_xls = rng.choice(tx_len, size=m_cnt, p=xl_prob)
 
-            # Apply diploid variants phased across the molecule
-            if tx_vars:
-                use_alt_hap = rng.random() < 0.5
-                for v_pos, v_alt, v_prob in tx_vars:
-                    if f_start <= v_pos < f_start + len(mol_bytes):
-                        if v_prob >= 0.999 or use_alt_hap:
-                            mol_bytes[v_pos - f_start] = ord(v_alt)
-
-            # Apply molecule-level nucleotide recoding / deamination BEFORE mate slicing!
-            if modality == "nrseq":
-                is_new = (len(nr_active_labels) > 0) and (rng.random() < fn_array[i_tx])
-                if is_new:
-                    new_molecules_emitted += 1
-                dropped_by_4su = False
-                for lname, lcfg in nr_labels_cfg.items():
-                    mtype = str(lcfg.get("mut_type", "TC"))
-                    from_b = np.uint8(ord(mtype[0]))
-                    to_b = np.uint8(ord(mtype[1]))
-                    if is_new and lname in nr_active_labels:
-                        p_mean = float(lcfg.get("p_new_mean", 0.055))
-                        conc = float(lcfg.get("p_new_concentration") or 0.0)
-                        if conc > 0:
-                            a_b = max(p_mean * conc, 1e-3)
-                            b_b = max((1.0 - p_mean) * conc, 1e-3)
-                            p_mol = float(rng.beta(a_b, b_b))
-                        else:
-                            p_mol = p_mean
+            for m_i in range(m_cnt):
+                # Fragment selection
+                if is_rpf:
+                    ps = int(chosen_psites[m_i])
+                    f_start = max(0, ps - int(d5_draws[m_i]))
+                    f_end = min(tx_len, ps + int(d3_draws[m_i]))
+                    if f_end - f_start < 18:
+                        continue
+                    tag = f"{tid}:psite={ps}:{f_start}-{f_end}"
+                    mol_bytes = base_dna_bytes[f_start:f_end].copy()
+                elif modality == "eclip":
+                    xl_pos = int(chosen_xls[m_i])
+                    ins_l = int(np.clip(rng.normal(clip_mean, clip_sd), clip_min, clip_max))
+                    f_end = min(tx_len, xl_pos + ins_l)
+                    is_trunc = rng.random() < p_trunc
+                    if is_trunc:
+                        # RT stops 1 nt downstream of crosslink -> sense 5' starts at xl_pos + 1
+                        f_start = min(xl_pos + 1, f_end)
                     else:
-                        p_mol = float(lcfg.get("p_old", 0.0015))
-                    n_conv = apply_molecule_substitutions_ascii(mol_bytes, from_b, to_b, p_mol)
-                    drop_p = float(lcfg.get("dropout_per_conv") or 0.0)
-                    if drop_p > 0 and n_conv > 0:
-                        if rng.random() > ((1.0 - drop_p) ** n_conv):
-                            dropped_by_4su = True
-                            break
-                if dropped_by_4su:
-                    continue
-                tag = f"{tag}:new={int(is_new)}"
+                        # Read-through upstream of xl_pos
+                        up_ext = int(rng.integers(8, 35))
+                        f_start = max(0, xl_pos - up_ext)
+                    if f_end - f_start < 18:
+                        f_end = min(tx_len, f_start + 25)
+                    if f_end - f_start < 16:
+                        continue
+                    if is_trunc:
+                        truncated_clip_molecules += 1
+                    mol_bytes = base_dna_bytes[f_start:f_end].copy()
+                    # Read-through scar (PAR-CLIP T->C or micro-deletion)
+                    rel_xl = xl_pos - f_start
+                    if not is_trunc and 0 <= rel_xl < len(mol_bytes):
+                        if (
+                            rt_mut_type == "TC"
+                            and mol_bytes[rel_xl] == ord("T")
+                            and rng.random() < rt_mut_prob
+                        ):
+                            mol_bytes[rel_xl] = ord("C")
+                        elif (
+                            rt_mut_type == "GA"
+                            and mol_bytes[rel_xl] == ord("G")
+                            and rng.random() < rt_mut_prob
+                        ):
+                            mol_bytes[rel_xl] = ord("A")
+                        elif p_del > 0 and rng.random() < p_del and len(mol_bytes) > 20:
+                            mol_bytes = np.delete(mol_bytes, rel_xl)
+                    tag = f"{tid}:xl={xl_pos}:trunc={int(is_trunc)}:{f_start}-{f_end}"
+                else:
+                    ins_l = int(np.clip(rng.normal(ins_mean, ins_sd), ins_min, min(ins_max, tx_len)))
+                    max_s = max(0, tx_len - ins_l)
+                    f_start = int(rng.integers(0, max_s + 1))
+                    f_end = min(tx_len, f_start + ins_l)
+                    mol_bytes = base_dna_bytes[f_start:f_end].copy()
+                    tag = f"{tid}:{f_start}-{f_end}"
 
-            elif modality == "mutational_profiling":
-                is_treated = row.get("library_type") == "treated"
-                tx_edits = latent_state["edit_profiles_by_tx"].get(tid, {})
-                for mtype, (p_tr, p_ct) in tx_edits.items():
-                    probs = p_tr if is_treated else p_ct
-                    apply_site_specific_edits_ascii(
-                        mol_bytes,
-                        f_start,
-                        probs,
-                        np.uint8(ord(mtype[0])),
-                        np.uint8(ord(mtype[1])),
-                    )
+                # Apply diploid variants phased across the molecule
+                if tx_vars:
+                    use_alt_hap = rng.random() < 0.5
+                    for v_pos, v_alt, v_prob in tx_vars:
+                        if f_start <= v_pos < f_start + len(mol_bytes):
+                            if v_prob >= 0.999 or use_alt_hap:
+                                mol_bytes[v_pos - f_start] = ord(v_alt)
 
-            emit_molecule_family(mol_bytes.tobytes().decode("ascii"), tag)
+                # Apply molecule-level nucleotide recoding / deamination BEFORE mate slicing!
+                if modality == "nrseq":
+                    is_new = (len(nr_active_labels) > 0) and (rng.random() < fn_array[i_tx])
+                    dropped_by_4su = False
+                    for lname, lcfg in nr_labels_cfg.items():
+                        mtype = str(lcfg.get("mut_type", "TC"))
+                        from_b = np.uint8(ord(mtype[0]))
+                        to_b = np.uint8(ord(mtype[1]))
+                        if is_new and lname in nr_active_labels:
+                            p_mean = float(lcfg.get("p_new_mean", 0.055))
+                            conc = float(lcfg.get("p_new_concentration") or 0.0)
+                            if conc > 0:
+                                a_b = max(p_mean * conc, 1e-3)
+                                b_b = max((1.0 - p_mean) * conc, 1e-3)
+                                p_mol = float(rng.beta(a_b, b_b))
+                            else:
+                                p_mol = p_mean
+                        else:
+                            p_mol = float(lcfg.get("p_old", 0.0015))
+                        n_conv = apply_molecule_substitutions_ascii(mol_bytes, from_b, to_b, p_mol)
+                        drop_p = float(lcfg.get("dropout_per_conv") or 0.0)
+                        if drop_p > 0 and n_conv > 0:
+                            if rng.random() > ((1.0 - drop_p) ** n_conv):
+                                dropped_by_4su = True
+                                break
+                    if dropped_by_4su:
+                        continue
+                    if is_new:
+                        new_molecules_emitted += 1
+                    tag = f"{tag}:new={int(is_new)}"
 
-    # Shuffle read order identically across R1 and R2 so FASTQ output has randomized transcript order
-    n_out = len(r1_records)
-    if n_out > 1:
-        perm = rng.permutation(n_out)
+                elif modality == "mutational_profiling":
+                    is_treated = row.get("library_type") == "treated"
+                    tx_edits = latent_state["edit_profiles_by_tx"].get(tid, {})
+                    for mtype, (p_tr, p_ct) in tx_edits.items():
+                        probs = p_tr if is_treated else p_ct
+                        apply_site_specific_edits_ascii(
+                            mol_bytes,
+                            f_start,
+                            probs,
+                            np.uint8(ord(mtype[0])),
+                            np.uint8(ord(mtype[1])),
+                        )
+
+                emit_molecule_family(mol_bytes.tobytes().decode("ascii"), tag)
+
+        if len(r1_records) == prev_len:
+            stalled_passes += 1
+            if stalled_passes >= 32:
+                break
+        else:
+            stalled_passes = 0
+
+    # Shuffle read order identically across R1 and R2 (and subsample uniformly if PCR slightly overshot target_reads)
+    n_generated = len(r1_records)
+    if n_generated > 1:
+        perm = rng.permutation(n_generated)
+        if n_generated > target_reads:
+            perm = perm[:target_reads]
         r1_records = [r1_records[i] for i in perm]
         if paired:
             r2_records = [r2_records[i] for i in perm]
+    n_out = len(r1_records)
 
     stats = {
         "unit": ukey,

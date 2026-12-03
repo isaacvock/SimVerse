@@ -34,13 +34,13 @@ modules:
         s4U:
           mut_type: TC
           p_new_mean: 0.055
-          p_new_concentration: 35
+          p_new_concentration: 0
           p_old: 0.0015
           dropout_per_conv: 0.0
         s6G:
           mut_type: GA
           p_new_mean: 0.045
-          p_new_concentration: 35
+          p_new_concentration: 0
           p_old: 0.0012
           dropout_per_conv: 0.0
 

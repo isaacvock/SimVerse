@@ -34,7 +34,7 @@ modules:
         s4U:
           mut_type: TC
           p_new_mean: 0.055       # mean conversion rate on newly synthesized molecules
-          p_new_concentration: 35 # Beta-Binomial concentration (null/0 = exact Binomial)
+          p_new_concentration: 0  # Beta-Binomial concentration (0/null = exact Binomial; >0 = overdispersed)
           p_old: 0.0015           # background conversion rate on pre-existing & -s4U molecules
           dropout_per_conv: 0.0   # optional 4sU RT arrest probability per converted base (0 = off)
 

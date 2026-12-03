@@ -252,3 +252,66 @@ def test_mutational_profiling_riboseq_and_rnaseq_end_to_end(
     res_rn = run_pipeline_inprocess(ptr_rn)
     assert (res_rn / "fastq" / "samples" / "RNA_rep1__L001_R1.fastq.gz").exists()
     assert (res_rn / "snakeverse" / "samples.tsv").exists()
+
+
+def test_nrseq_zero_concentration_default_and_no_transcript_truncation_dropout(
+    tmp_path: Path, mini_reference_dir: Path
+) -> None:
+    """Ensure NR-seq defaults to exact Binomial (p_new_concentration=0) and never truncates transcripts per sample."""
+    ws = tmp_path / "no_drop_ws"
+    _init_project_run(ws, mini_reference_dir, "nrseq", "tilac_dual_label", "tilac_chk", n_reads=200)
+    tilac_doc = yaml.safe_load((ws / "config" / "runs" / "tilac_chk.yaml").read_text(encoding="utf-8"))
+    for lbl_cfg in tilac_doc["modules"]["kinetics"]["recoding"]["labels"].values():
+        assert (lbl_cfg.get("p_new_concentration") or 0) == 0
+
+    ptr = _init_project_run(ws, mini_reference_dir, "nrseq", "slam_seq", "slam_nodrop", n_reads=6000)
+    run_file = ws / "config" / "runs" / "slam_nodrop.yaml"
+    rdoc = yaml.safe_load(run_file.read_text(encoding="utf-8"))
+    assert (rdoc["modules"]["kinetics"]["recoding"]["labels"]["s4U"].get("p_new_concentration") or 0) == 0
+
+    # Also enable modest 4sU dropout on run 1 to verify iterative top-up passes preserve all transcripts
+    rdoc["modules"]["kinetics"]["recoding"]["labels"]["s4U"]["dropout_per_conv"] = 0.03
+    run_file.write_text(yaml.safe_dump(rdoc, sort_keys=False), encoding="utf-8")
+
+    res_dir = run_pipeline_inprocess(ptr)
+    ab_df = pd.read_csv(res_dir / "ground_truth" / "abundances.tsv.gz", sep="\t")
+    mature_tids = set(ab_df.loc[(~ab_df["is_premrna"]) & (ab_df["tpm"] >= 10.0), "transcript_id"].unique())
+    assert len(mature_tids) == 15
+
+    for fq_path in sorted((res_dir / "fastq" / "samples").glob("*_R1.fastq.gz")):
+        recs = _parse_fastq_gz(fq_path)
+        assert len(recs) == 6000
+        tx_counts: dict[str, int] = {t: 0 for t in mature_tids}
+        for h, _, _ in recs:
+            m = re.search(r":r\d+:([^:]+):\d+-\d+", h)
+            assert m is not None
+            tid = m.group(1)
+            if tid in tx_counts:
+                tx_counts[tid] += 1
+        # Every expressed mature transcript (~200-550 expected reads) must be present without per-sample dropout
+        missing = [t for t, c in tx_counts.items() if c < 50]
+        assert missing == [], f"Unexpected transcript dropout in {fq_path.name}: {tx_counts}"
+
+    # Verify PCR-amplified mode also emits exact target_reads without dropping tail transcripts
+    subprocess.run(
+        [sys.executable, str(ws / "config" / "bin" / "simflow.py"), "add-profile", "pcr_umi"],
+        cwd=ws,
+        check=True,
+        capture_output=True,
+    )
+    rdoc["results_dir"] = "results/slam_pcr_nodrop"
+    rdoc["modules"]["library_prep"]["pcr_amplification"]["enabled"] = True
+    rdoc["modules"]["kinetics"]["recoding"]["labels"]["s4U"]["dropout_per_conv"] = 0.0
+    run_file.write_text(yaml.safe_dump(rdoc, sort_keys=False), encoding="utf-8")
+    res_pcr = run_pipeline_inprocess(ptr)
+    for fq_path in sorted((res_pcr / "fastq" / "samples").glob("*_R1.fastq.gz")):
+        recs = _parse_fastq_gz(fq_path)
+        assert len(recs) == 6000
+        tx_counts_pcr: dict[str, int] = {t: 0 for t in mature_tids}
+        for h, _, _ in recs:
+            m = re.search(r":r\d+:([^:]+):\d+-\d+", h)
+            if m and m.group(1) in tx_counts_pcr:
+                tx_counts_pcr[m.group(1)] += 1
+        missing_pcr = [t for t, c in tx_counts_pcr.items() if c < 30]
+        assert missing_pcr == [], f"Unexpected PCR transcript dropout in {fq_path.name}: {tx_counts_pcr}"
+
